@@ -29,6 +29,11 @@ const BLOCK_COLOR = "#9CA3AF";
 
 const WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"];
 
+// 청소 담당자가 "셀프"면 파란색 대신 주황색으로 표시한다.
+const isSelfCleaner = (name) => (name || "").trim() === "셀프";
+const SELF_COLOR = "#F97316";
+const SELF_BG = "#FFF7ED";
+
 const CLEANING_STATUS = {
   none: { label: "없음", color: "transparent" },
   scheduled: { label: "예정", color: "#F59E0B" },
@@ -293,6 +298,10 @@ export default function App() {
             <span style={{ ...styles.legendDot, background: "#2563EB" }} />
             담당자 지정됨
           </span>
+          <span style={styles.legendItem}>
+            <span style={{ ...styles.legendDot, background: SELF_COLOR }} />
+            셀프
+          </span>
         </div>
       )}
 
@@ -418,6 +427,7 @@ const TONES = {
   plain: { bg: "#F1F5F9", fg: "#334155" },
   ok: { bg: "#ECFDF5", fg: "#047857" },
   info: { bg: "#EFF6FF", fg: "#1D4ED8" },
+  self: { bg: SELF_BG, fg: "#C2410C" },
   danger: { bg: "#FEF2F2", fg: "#DC2626" },
   muted: { bg: "transparent", fg: "#94A3B8" },
 };
@@ -504,7 +514,7 @@ function TodaySummary({
       clean = { tone: "danger", text: `🧹 이슈${cleaner ? ` · ${cleaner}` : ""}` };
     } else if (status === "scheduled") {
       clean = cleaner
-        ? { tone: "info", text: `🧹 ${cleaner}` }
+        ? { tone: isSelfCleaner(cleaner) ? "self" : "info", text: `🧹 ${cleaner}` }
         : { tone: "danger", text: "🧹 담당자 미정" };
     }
 
@@ -778,7 +788,7 @@ function PropertyCalendar({
                 gridRow: row, gridColumn: col,
                 ...(isToday ? styles.todayCell : {}),
                 ...(tab === "cleaning" && hasCleaning
-                  ? { background: cleanerName ? "#EFF6FF" : "#FEF2F2" }
+                  ? { background: isSelfCleaner(cleanerName) ? SELF_BG : cleanerName ? "#EFF6FF" : "#FEF2F2" }
                   : {}),
               }}
               onClick={() => {
@@ -804,7 +814,7 @@ function PropertyCalendar({
                     <div
                       style={{
                         ...styles.cleanTag,
-                        background: cleanerName ? "#2563EB" : "#EF4444",
+                        background: isSelfCleaner(cleanerName) ? SELF_COLOR : cleanerName ? "#2563EB" : "#EF4444",
                         cursor: "pointer",
                       }}
                     >
