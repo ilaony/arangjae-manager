@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import {
   useBookings,
   useCleaning,
@@ -23,6 +23,9 @@ const CHANNELS = [
 ];
 
 const CHANNEL_MAP = Object.fromEntries(CHANNELS.map((c) => [c.id, c]));
+
+// 에어비앤비 iCal의 막힌 날(Not available). 예약이 아니라서 누를 수 없다.
+const BLOCK_COLOR = "#9CA3AF";
 
 const WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"];
 
@@ -53,6 +56,24 @@ function parseDate(s) {
 // 알림으로 자동 등록된 예약은 인원을 모른 채 guests=0으로 들어온다. 동기화 때 채운다.
 function guestsText(n, unit = "명") {
   return n ? `${n}${unit}` : "인원 미정";
+}
+
+// 에어비앤비 iCal에서 막힌 날을 받아 온다(api/blocks). 앱을 다시 볼 때마다 새로 받는다.
+// 실패하면 회색 막대만 안 보일 뿐 나머지는 그대로다.
+function useBlocks() {
+  const [blocks, setBlocks] = useState({});
+  useEffect(() => {
+    const load = () =>
+      fetch("/api/blocks")
+        .then((r) => r.json())
+        .then((j) => setBlocks((prev) => ({ ...prev, ...(j.blocks || {}) })))
+        .catch(() => {});
+    load();
+    const onVisible = () => { if (document.visibilityState === "visible") load(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, []);
+  return blocks;
 }
 
 function genId() {
@@ -133,6 +154,7 @@ export default function App() {
   const daolClean = useCleaning("daol");
   const araClean = useCleaning("arangjae-ara");
   const maruClean = useCleaning("arangjae-maru");
+  const blocks = useBlocks();
 
   const bookingsMap = {
     "daol": daol,
@@ -255,6 +277,10 @@ export default function App() {
               {ch.name}
             </span>
           ))}
+          <span style={styles.legendItem}>
+            <span style={{ ...styles.legendDot, background: BLOCK_COLOR }} />
+            막힘
+          </span>
         </div>
       )}
       {tab === "cleaning" && (
@@ -280,6 +306,7 @@ export default function App() {
             month={month}
             tab={tab}
             bookings={bookingsMap[prop.id].bookings}
+            blocks={blocks[prop.id] || []}
             cleaningData={cleaningMap[prop.id].cleaning}
             onAddBooking={() => setModal({ propertyId: prop.id })}
             onClickBooking={(bId) => setDetailModal({ propertyId: prop.id, bookingId: bId })}
@@ -585,7 +612,7 @@ function TodaySummary({
 //  PropertyCalendar
 // ═══════════════════════════════════════
 function PropertyCalendar({
-  property, year, month, tab, bookings, cleaningData,
+  property, year, month, tab, bookings, blocks, cleaningData,
   onAddBooking, onClickBooking, onClickCleaning,
 }) {
   const daysInMonth = getDaysInMonth(year, month);
@@ -623,8 +650,13 @@ function PropertyCalendar({
   const laneMap = {};
   const segments = [];
   if (tab === "booking") {
+    // 막힌 날도 예약과 같은 막대로 그린다. 예약과 겹치면 아래 줄로 내려간다.
+    const bars = [
+      ...bookings,
+      ...blocks.map((x) => ({ id: `block-${x.checkIn}`, checkIn: x.checkIn, checkOut: x.checkOut, blocked: true })),
+    ];
     // Assign lanes (vertical slots) so overlapping bookings don't collide
-    const sorted = [...bookings].sort((a, b) => a.checkIn.localeCompare(b.checkIn));
+    const sorted = [...bars].sort((a, b) => a.checkIn.localeCompare(b.checkIn));
     const laneEnds = [];
     sorted.forEach((b) => {
       let lane = -1;
@@ -641,7 +673,7 @@ function PropertyCalendar({
     // so it covers the check-out cell too and the end cells are drawn half-width.
     const monthStart = new Date(year, month, 1);
     const monthEnd = new Date(year, month, daysInMonth);
-    bookings.forEach((b) => {
+    bars.forEach((b) => {
       const checkIn = parseDate(b.checkIn);
       const checkOut = parseDate(b.checkOut);
       const visStart = checkIn < monthStart ? monthStart : checkIn;
@@ -786,8 +818,9 @@ function PropertyCalendar({
 
         {/* Booking spanning bars */}
         {tab === "booking" && segments.map((seg, i) => {
+          const blocked = !!seg.booking.blocked;
           const ch = CHANNEL_MAP[seg.booking.channel];
-          const color = ch ? ch.color : "#94A3B8";
+          const color = blocked ? BLOCK_COLOR : ch ? ch.color : "#94A3B8";
           // Half the bar height, so the ends are semicircles
           const radiusL = seg.isFirst ? 10 : 0;
           const radiusR = seg.isLast ? 10 : 0;
@@ -799,7 +832,7 @@ function PropertyCalendar({
           return (
             <div
               key={`seg-${i}`}
-              onClick={() => onClickBooking(seg.booking.id)}
+              onClick={blocked ? undefined : () => onClickBooking(seg.booking.id)}
               style={{
                 gridRow: seg.row,
                 gridColumn: `${seg.startCol} / ${seg.startCol + seg.span}`,
@@ -810,18 +843,18 @@ function PropertyCalendar({
                 height: 20,
                 background: color,
                 borderRadius: `${radiusL}px ${radiusR}px ${radiusR}px ${radiusL}px`,
-                cursor: "pointer",
+                cursor: blocked ? "default" : "pointer",
                 overflow: "hidden",
                 padding: "0 4px 0 11px",
                 zIndex: 1,
                 display: "flex",
                 alignItems: "center",
               }}
-              title={`${seg.booking.guestName} (${ch ? ch.name : ""})`}
+              title={blocked ? "에어비앤비에서 막힌 날" : `${seg.booking.guestName} (${ch ? ch.name : ""})`}
             >
               {showName && (
                 <span style={styles.bookingTagText}>
-                  {seg.booking.guestName}
+                  {blocked ? "막힘" : seg.booking.guestName}
                 </span>
               )}
             </div>

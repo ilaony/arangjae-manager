@@ -173,7 +173,12 @@ export function parseIcal(raw) {
   return t.split("BEGIN:VEVENT").slice(1).map((b) => {
     const g = (k) => ((b.match(new RegExp(`^${k}[^:\\n]*:(.*)$`, "m")) || [])[1] || "").trim();
     const d = (v) => (v.length >= 8 ? `${v.slice(0, 4)}-${v.slice(4, 6)}-${v.slice(6, 8)}` : "");
-    return { checkIn: d(g("DTSTART")), checkOut: d(g("DTEND")), code: (b.match(/details\/(HM[A-Z0-9]+)/) || [])[1] || "" };
+    return {
+      checkIn: d(g("DTSTART")), checkOut: d(g("DTEND")),
+      code: (b.match(/details\/(HM[A-Z0-9]+)/) || [])[1] || "",
+      // 호스트가 막은 날·예약 가능 기간 밖 등. 예약코드가 없다. 다른 채널(부킹닷컴) 예약은 여기 나오지 않는다.
+      blocked: /Not available/i.test(g("SUMMARY")),
+    };
   });
 }
 

@@ -1,6 +1,6 @@
 // node scripts/test-notify.mjs — 텔레그램에 쌓인 실제 알림 문구로 api/_notify-lib.js 를 검증한다.
 import assert from "node:assert/strict";
-import { handle, parse, propFromName, AUTO_MEMO, parseMail, toNationality } from "../api/_notify-lib.js";
+import { handle, parse, propFromName, AUTO_MEMO, parseMail, toNationality, parseIcal } from "../api/_notify-lib.js";
 
 function fakeIo({ bookings = {}, cleaning = {}, ical = {} }) {
   const db = { bookings: structuredClone(bookings), cleaning: structuredClone(cleaning), inbox: {}, log: {} };
@@ -402,5 +402,20 @@ io.db.raceAdd = true;
 r = await handle(io, B("신규 예약: 2027년 9월 1일 (수)부터 2박 //#5000000099 1 x 2층 아라<br> 총 요금: KRW 1"));
 assert.equal(r.action, "skip", r.note);
 assert.equal(io.db.bookings["arangjae-ara"].length, 1);
+
+// ── iCal: 막힌 날(Not available)은 예약코드 없이 blocked로 ──
+{
+  const ev = parseIcal([
+    "BEGIN:VCALENDAR",
+    "BEGIN:VEVENT", "DTSTART;VALUE=DATE:20261209", "DTEND;VALUE=DATE:20261212", "SUMMARY:Reserved",
+    "DESCRIPTION:Reservation URL: https://www.airbnb.com/hosting/reservations/de", " tails/HM83ZAK5JM", "END:VEVENT",
+    "BEGIN:VEVENT", "DTSTART;VALUE=DATE:20261130", "DTEND;VALUE=DATE:20261201", "SUMMARY:Airbnb (Not available)", "END:VEVENT",
+    "END:VCALENDAR",
+  ].join("\r\n"));
+  assert.deepEqual(ev, [
+    { checkIn: "2026-12-09", checkOut: "2026-12-12", code: "HM83ZAK5JM", blocked: false },
+    { checkIn: "2026-11-30", checkOut: "2026-12-01", code: "", blocked: true },
+  ]);
+}
 
 console.log("모든 테스트 통과");
