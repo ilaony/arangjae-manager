@@ -642,9 +642,19 @@ function PropertyCalendar({
   const cleanMap = {};
   cleaningData.forEach((c) => { cleanMap[c.date] = c; });
 
+  // 달력 칸: 1일 앞의 지난달 날짜와 말일 뒤의 다음달 날짜도 채운다(흐리게 표시).
+  const totalRows = Math.ceil((firstDay + daysInMonth) / 7);
+  const gridStart = new Date(year, month, 1 - firstDay);
+  const gridEnd = new Date(year, month, totalRows * 7 - firstDay);
   const cells = [];
-  for (let i = 0; i < firstDay; i++) cells.push(null);
-  for (let d = 1; d <= daysInMonth; d++) cells.push(d);
+  for (let i = 0; i < totalRows * 7; i++) {
+    const d = new Date(year, month, 1 - firstDay + i);
+    cells.push({
+      day: d.getDate(),
+      dateStr: toDateStr(d.getFullYear(), d.getMonth(), d.getDate()),
+    });
+  }
+  const cellIndex = (date) => Math.round((date - gridStart) / 86400000);
 
   // --- Booking segments & lane assignment for spanning bars ---
   const laneMap = {};
@@ -671,26 +681,24 @@ function PropertyCalendar({
     // Build segments: one per week-row per booking.
     // A bar runs from the afternoon of check-in to the morning of check-out,
     // so it covers the check-out cell too and the end cells are drawn half-width.
-    const monthStart = new Date(year, month, 1);
-    const monthEnd = new Date(year, month, daysInMonth);
+    // 화면에 보이는 칸 전체(앞뒤 달 포함)를 기준으로 자른다.
     bars.forEach((b) => {
       const checkIn = parseDate(b.checkIn);
       const checkOut = parseDate(b.checkOut);
-      const visStart = checkIn < monthStart ? monthStart : checkIn;
-      const visEnd = checkOut > monthEnd ? monthEnd : checkOut;
-      if (visStart > monthEnd || visEnd < monthStart) return;
+      const visStart = checkIn < gridStart ? gridStart : checkIn;
+      const visEnd = checkOut > gridEnd ? gridEnd : checkOut;
+      if (visStart > gridEnd || visEnd < gridStart) return;
 
-      const startDay = visStart.getDate();
-      const endDay = visEnd.getDate();
-      for (let d = startDay; d <= endDay; ) {
-        const cellIdx = firstDay + d - 1;
-        const row = Math.floor(cellIdx / 7) + 1;
-        const col = (cellIdx % 7) + 1;
+      const startIdx = cellIndex(visStart);
+      const endIdx = cellIndex(visEnd);
+      for (let i = startIdx; i <= endIdx; ) {
+        const row = Math.floor(i / 7) + 1;
+        const col = (i % 7) + 1;
         const remainWeek = 7 - col + 1;
-        const remainBook = endDay - d + 1;
+        const remainBook = endIdx - i + 1;
         const span = Math.min(remainWeek, remainBook);
-        const isFirst = (d === startDay) && (checkIn >= monthStart);
-        const isLast = (d + span - 1 === endDay) && (checkOut <= monthEnd);
+        const isFirst = (i === startIdx) && (checkIn >= gridStart);
+        const isLast = (i + span - 1 === endIdx) && (checkOut <= gridEnd);
 
         segments.push({
           booking: b,
@@ -698,12 +706,16 @@ function PropertyCalendar({
           isFirst, isLast,
           lane: laneMap[b.id] || 0,
         });
-        d += span;
+        i += span;
       }
     });
   }
 
-  const totalRows = Math.ceil(cells.length / 7);
+  // 지난달·다음달 칸을 덮어 흐리게 하는 막. 줄마다 이어진 칸을 하나로 덮어야 칸 사이 틈의 막대까지 흐려진다.
+  const dimRuns = [];
+  if (firstDay > 0) dimRuns.push({ row: 1, startCol: 1, span: firstDay });
+  const trailing = totalRows * 7 - firstDay - daysInMonth;
+  if (trailing > 0) dimRuns.push({ row: totalRows, startCol: 8 - trailing, span: trailing });
 
   return (
     <div style={{ ...styles.calendarCard, borderTop: `3px solid ${property.color}` }}>
@@ -748,15 +760,11 @@ function PropertyCalendar({
         gridTemplateRows: `repeat(${totalRows}, 64px)`,
       }}>
         {/* Day cells */}
-        {cells.map((day, idx) => {
+        {cells.map(({ day, dateStr }, idx) => {
           const row = Math.floor(idx / 7) + 1;
           const col = (idx % 7) + 1;
-          if (day === null) return (
-            <div key={`e-${idx}`} style={{ ...styles.emptyCell, gridRow: row, gridColumn: col }} />
-          );
-          const dateStr = toDateStr(year, month, day);
           const isToday = dateStr === todayStr;
-          const dayOfWeek = (firstDay + day - 1) % 7;
+          const dayOfWeek = idx % 7;
           const cleanEntry = cleanMap[dateStr] || null;
           const cleanStatus = cleanEntry ? cleanEntry.status || "none" : "none";
           const cleanerName = cleanEntry ? cleanEntry.cleaner || "" : "";
@@ -764,7 +772,7 @@ function PropertyCalendar({
 
           return (
             <div
-              key={day}
+              key={dateStr}
               style={{
                 ...styles.dayCell,
                 gridRow: row, gridColumn: col,
@@ -860,6 +868,18 @@ function PropertyCalendar({
             </div>
           );
         })}
+
+        {/* 지난달·다음달 칸 흐리게. 클릭은 아래로 통과한다 */}
+        {dimRuns.map((r) => (
+          <div
+            key={`dim-${r.row}-${r.startCol}`}
+            style={{
+              ...styles.dimOverlay,
+              gridRow: r.row,
+              gridColumn: `${r.startCol} / ${r.startCol + r.span}`,
+            }}
+          />
+        ))}
       </div>
     </div>
   );
@@ -1491,7 +1511,10 @@ const styles = {
   weekdayRow: { display: "grid", gridTemplateColumns: "repeat(7, 1fr)", padding: "0 12px", gap: 2 },
   weekdayCell: { textAlign: "center", fontSize: 12, fontWeight: 700, padding: "6px 0" },
   daysGrid: { display: "grid", gridTemplateColumns: "repeat(7, 1fr)", padding: "4px 12px 16px", gap: 2 },
-  emptyCell: { height: 64 },
+  dimOverlay: {
+    background: "rgba(255, 255, 255, 0.6)", borderRadius: 8,
+    pointerEvents: "none", zIndex: 2,
+  },
   dayCell: {
     height: 64, padding: "4px 4px 2px", borderRadius: 8, background: "#F1F5F9",
     position: "relative", transition: "background 0.15s", cursor: "default", overflow: "hidden",
