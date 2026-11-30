@@ -6,7 +6,8 @@
  *
  * 보내는 메일:
  *   에어비앤비  예약 확정 / 취소됨 / 예약 변경 완료
- *   부킹닷컴    취소된 예약 안내
+ *   부킹닷컴    취소된 예약 안내 / 신규 막바지 예약
+ *              (막바지 예약은 퇴실일·객실이 없어 등록은 못 하고, 앱에 없으면 텔레그램으로 알린다)
  *
  * 설치 (ilaony@gmail.com 계정으로):
  *   1. script.google.com → 새 프로젝트 → 이 파일 내용을 Code.gs에 붙여넣기
@@ -21,9 +22,9 @@
 const QUERY =
   'newer_than:2d (' +
   '(from:airbnb.com (subject:"예약 확정" OR subject:"취소됨" OR subject:"예약 변경 완료")) OR ' +
-  '(from:booking.com subject:"취소된 예약 안내")' +
+  '(from:booking.com (subject:"취소된 예약 안내" OR subject:"신규 막바지 예약"))' +
   ')';
-const SUBJECT_OK = /^(예약 확정 -|취소됨:|예약 변경 완료 -|Booking\.com - 취소된 예약 안내!)/;
+const SUBJECT_OK = /^(예약 확정 -|취소됨:|예약 변경 완료 -|Booking\.com - 취소된 예약 안내!|Booking\.com - 신규 막바지 예약)/;
 const KEEP_IDS = 300; // 처리한 메일 ID를 이만큼 기억한다 (스크립트 속성 9KB 한도 안)
 
 function setup() {

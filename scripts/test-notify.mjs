@@ -395,6 +395,30 @@ assert.equal(parseMail(M("noreply@booking.com", "Booking.com - 신규 예약 안
 assert.equal(parseMail(M("noreply@booking.com", "Booking.com - 변경된 예약 안내! (5201172428, 2026년 11월 25일 수요일)", "")).kind, "ignore");
 assert.equal(parseMail(M("express@airbnb.com", "RE: [마루] 예약(11월 21일~23일)", "안녕하세요")).kind, "ignore");
 
+// 부킹닷컴 막바지 예약: 등록은 못 하고, 앱에 없을 때만 경고
+{
+  const LM_SUBJ = "Booking.com - 신규 막바지 예약 (6576348933, 2026년 11월 30일 월요일)";
+  const LM_BODY = "다올 스테이\nBooking confirmation — 6576348933\nhttps://admin.booking.com/hotel/hoteladmin/extranet_ng/manage/booking.html?res_id=6576348933&hotel_id=11003925&lang=ko&from_confirmation_email=1";
+  const LM = M("noreply@booking.com", LM_SUBJ, LM_BODY);
+  p = parseMail(LM);
+  assert.deepEqual([p.kind, p.bookNumber, p.checkIn, p.hotelId], ["booking-lastminute", "6576348933", "2026-11-30", "11003925"]);
+  assert.equal(parseMail(M("noreply@booking.com", LM_SUBJ, LM_BODY.replace("hotel_id", "hotel\\_id"))).hotelId, "11003925");
+  // 앱에 없음 → 경고, 아무것도 쓰지 않음
+  io = fakeIo({});
+  r = await handle(io, LM);
+  assert.equal(r.action, "stop", r.note);
+  assert.match(r.note, /다올, 2026-11-30 입실/);
+  assert.equal(io.db.bookings.daol.length, 0);
+  // 알림이 먼저 넣었음 → 조용히 넘어감
+  io = fakeIo({ bookings: { daol: [{ checkIn: "2026-11-30", checkOut: "2026-12-04", bookNumber: "6576348933", guestName: "확인 필요" }] } });
+  r = await handle(io, LM);
+  assert.equal(r.action, "skip", r.note);
+  // 이미 취소 알림을 받았음 → 넘어감
+  io = fakeIo({});
+  io.db.log["6576348933"] = true;
+  assert.equal((await handle(io, LM)).action, "skip");
+}
+
 
 // ── 동시 추가: 목록을 읽은 뒤 쓰기 전에 다른 경로(동기화)가 같은 예약을 넣은 경우 ──
 io = fakeIo({});

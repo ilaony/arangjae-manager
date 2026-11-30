@@ -430,7 +430,7 @@ export function toNationality(raw) {
   return NATIONALITIES.includes(v) ? v : null;
 }
 
-// 처리 대상: 에어비앤비 예약 확정·취소됨·예약 변경 완료, 부킹닷컴 취소된 예약 안내
+// 처리 대상: 에어비앤비 예약 확정·취소됨·예약 변경 완료, 부킹닷컴 취소된 예약 안내·신규 막바지 예약
 export function parseMail({ from, subject, body }) {
   const f = String(from || "").toLowerCase();
   const subj = String(subject || "").trim();
@@ -440,7 +440,14 @@ export function parseMail({ from, subject, body }) {
   if (f.includes("booking.com")) {
     const c = subj.match(/취소된 예약 안내!\s*\((\d{10}),/);
     if (c) return { kind: "booking-cancel", bookNumber: c[1], guestName: "", rooms: [] };
-    return { kind: "ignore", reason: "부킹닷컴 메일 — 취소 외에는 처리하지 않음" };
+    // "Booking.com - 신규 막바지 예약 (6576348933, 2026년 11월 30일 월요일)" — 당일·임박 예약.
+    // 본문에 퇴실일·객실이 없어 등록은 못 한다. 앱에 없을 때 알리기만 한다
+    const lm = subj.match(/신규 막바지 예약\s*\((\d{10}),\s*(\d{4})년\s*(\d+)월\s*(\d+)일/);
+    if (lm) {
+      const hotelId = (text.match(/hotel\\?_id=(\d+)/) || [])[1] || null;
+      return { kind: "booking-lastminute", bookNumber: lm[1], checkIn: ymd(lm[2], lm[3], lm[4]), hotelId };
+    }
+    return { kind: "ignore", reason: "부킹닷컴 메일 — 취소·막바지 예약 외에는 처리하지 않음" };
   }
   if (!f.includes("airbnb")) return { kind: "ignore", reason: "에어비앤비·부킹닷컴 메일이 아님" };
 
@@ -472,6 +479,25 @@ export function parseMail({ from, subject, body }) {
     };
   }
   return { kind: "ignore", reason: "처리 대상 에어비앤비 메일이 아님" };
+}
+
+const HOTEL_LABEL = { "16131113": "아랑재", "11003925": "다올" };
+
+// 부킹닷컴 막바지 예약 메일: 휴대폰 알림이 이미 넣었으면 조용히 넘어가고, 앱에 없으면 경고(⚠️ 텔레그램)한다.
+// 퇴실일·객실을 모르므로 직접 쓰지 않는다.
+async function handleBookingLastMinute(io, p) {
+  if (await io.wasCancelled(p.bookNumber)) return { ok: true, action: "skip", note: `${p.bookNumber}는 이미 취소 알림을 받음` };
+  for (const prop of PROPS) {
+    if ((await io.listBookings(prop)).some((b) => b.bookNumber === p.bookNumber)) {
+      return { ok: true, action: "skip", note: `이미 앱에 있음 (${p.bookNumber})` };
+    }
+  }
+  const where = HOTEL_LABEL[p.hotelId] || "숙소 미상";
+  return {
+    ok: false, action: "stop",
+    note: `부킹닷컴 막바지 예약 ${p.bookNumber} (${where}, ${p.checkIn} 입실)이 앱에 없음 — ` +
+      "메일에 퇴실일·객실이 없어 자동 등록 못 함. 익스트라넷에서 확인해 직접 추가해 주세요",
+  };
 }
 
 // 에어비앤비 확정 메일: 코드로 iCal에서 날짜(연도 포함)를 확인하고 등록한다.
@@ -546,6 +572,7 @@ async function handleOne(io, input) {
   switch (p.kind) {
     case "booking-new": return { parsed: p, ...(await handleBookingNew(io, p)) };
     case "booking-cancel": return { parsed: p, ...(await handleBookingCancel(io, p)) };
+    case "booking-lastminute": return { parsed: p, ...(await handleBookingLastMinute(io, p)) };
     case "airbnb-notice":
     case "airbnb-reply": return { parsed: p, ...(await handleAirbnbPiece(io, p)) };
     case "airbnb-cancel": return { parsed: p, ...(await handleAirbnbCancel(io, p)) };
