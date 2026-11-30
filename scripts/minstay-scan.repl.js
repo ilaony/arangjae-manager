@@ -1,0 +1,125 @@
+// 에어비앤비 호스트 달력에서 "최소 숙박" 때문에 예약 불가인 날을 찾는다.
+// /아랑재동기화 §1-2에서 쓴다. 이 파일 내용을 그대로 mcp__aside__repl 에 붙여 넣어 정의한 뒤,
+//   var stDaol = msState("daol"); await msScan(stDaol);   // done=false 면 await msScan(stDaol) 다시(한 호출 100초)
+// 끝나면 st.minStay 가 그 숙소의 최소 숙박 날짜 배열(밤 기준 YYYY-MM-DD)이다.
+//
+// 동작: 달력을 1년치 아래로 훑으며 날짜 칸의 화면 낭독용 문구에서 "예약 불가"를 읽는다.
+// 그중 앱(Firestore)에 예약이 없는 날만 눌러 오른쪽 패널의 이유를 읽는다("최소 숙박 일수가 2박으로…").
+// 패널의 "예약 가능으로 설정" 버튼은 절대 누르지 않는다 — 날짜 칸과 닫기 버튼만 누른다.
+// Aside가 재시작되면 정의가 사라지므로 다시 붙여 넣는다.
+
+var MS_FB = "https://firestore.googleapis.com/v1/projects/arangjae-manager/databases/(default)/documents";
+var MS_KEY = "AIzaSyDH1MxY5NGtem43kHunP-ObtViG0TDP8r4"; // src/firebase.js 의 공개 웹 키
+var MS_LISTING = {
+  "arangjae-ara": "1649288534400052206",
+  "arangjae-maru": "1649530929908799202",
+  daol: "979425845780379545",
+};
+var msToday = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+var msState = (prop) => ({ prop, listing: MS_LISTING[prop] });
+
+// 앱 예약이 덮는 밤(체크인 ~ 체크아웃 전날)
+var msCovered = async (prop) => {
+  const j = await (await fetch(`${MS_FB}/bookings-${prop}?key=${MS_KEY}&pageSize=500`)).json();
+  const set = new Set();
+  for (const d of j.documents || []) {
+    const ci = d.fields.checkIn?.stringValue, co = d.fields.checkOut?.stringValue;
+    if (!ci || !co) continue;
+    for (let t = new Date(ci + "T00:00:00Z"); t < new Date(co + "T00:00:00Z"); t.setUTCDate(t.getUTCDate() + 1)) set.add(t.toISOString().slice(0, 10));
+  }
+  return set;
+};
+
+// 그려진 날짜 칸을 읽는다. 섹션 제목 "12월"(올해) / "2027년 1월"에서 연·월을 얻는다.
+// 요금이 하나도 안 그려진 달은 데이터가 아직 안 온 것이라 건너뛴다(빨리 넘기면 칸만 먼저 그려진다).
+var msCells = async (tab) => tab.evaluate((thisYear) => {
+  const out = [];
+  for (const sec of document.querySelectorAll("section[aria-label]")) {
+    const m = (sec.getAttribute("aria-label") || "").match(/^(?:(\d{4})년\s*)?(\d{1,2})월$/);
+    if (!m) continue;
+    const cells = [...sec.querySelectorAll('[data-calendar-day="true"]')];
+    if (!cells.some((e) => /1박 요금/.test(e.innerText))) continue;
+    for (const e of cells) {
+      const t = e.innerText.replace(/\s+/g, " ");
+      const d = t.match(/^\S+요일 (\d{1,2}) /);
+      if (!d) continue;
+      out.push({ date: `${m[1] || thisYear}-${m[2].padStart(2, "0")}-${d[1].padStart(2, "0")}`, blocked: /예약 불가/.test(t) });
+    }
+  }
+  return out;
+}, Number(msToday().slice(0, 4)));
+
+var msClosePanel = async (tab) => {
+  await tab.evaluate(() => {
+    const b = [...document.querySelectorAll("button")].find((x) => /닫기/.test(x.getAttribute("aria-label") || ""));
+    if (b) b.click();
+  });
+  await sleep(600);
+};
+
+// 날짜 하나를 눌러 패널의 이유 문구를 읽는다. 앞 선택이 남아 있으면 "여러 설정…"으로 합쳐 나오므로 먼저 닫는다.
+var msReason = async (tab, date) => {
+  await msClosePanel(tab);
+  const ok = await tab.evaluate(([date, thisYear]) => {
+    const [y, mo, dd] = date.split("-").map(Number);
+    const c = [...document.querySelectorAll('[data-calendar-day="true"]')].find((e) => {
+      const m = (e.closest("section[aria-label]")?.getAttribute("aria-label") || "").match(/^(?:(\d{4})년\s*)?(\d{1,2})월$/);
+      const d = e.innerText.replace(/\s+/g, " ").match(/^\S+요일 (\d{1,2}) /);
+      return m && d && Number(m[1] || thisYear) === y && Number(m[2]) === mo && Number(d[1]) === dd;
+    });
+    if (!c) return false;
+    c.scrollIntoView({ block: "center" });
+    c.querySelector("button").click();
+    return true;
+  }, [date, Number(msToday().slice(0, 4))]);
+  if (!ok) return "(칸 못 찾음)";
+  await sleep(1800);
+  const r = await tab.evaluate(() => {
+    const el = [...document.querySelectorAll("div")].find((d) => /^예약 불가\n/.test(d.innerText) && d.innerText.length < 300);
+    return el ? el.innerText.split("\n").filter(Boolean)[1] || "" : "(패널 못 찾음)";
+  });
+  await msClosePanel(tab);
+  return r;
+};
+
+var msScan = async (st) => {
+  const t0 = Date.now();
+  if (!st.seen) {
+    st.covered = await msCovered(st.prop);
+    st.today = msToday();
+    st.limit = `${Number(st.today.slice(0, 4)) + 1}${st.today.slice(4)}`; // 1년
+    st.seen = new Set(); st.blocked = []; st.reasons = {}; st.maxDate = "";
+  }
+  if (!st.tab) {
+    st.tab = await openTab(`https://www.airbnb.co.kr/multicalendar/${st.listing}`);
+    await sleep(4000);
+    st.stall = 0; st.done = false; st.note = ""; st.visMax = "";
+  }
+  await st.tab.mouse.move(700, 600);
+  while (!st.done && Date.now() - t0 < 100000) {
+    let grew = false;
+    for (const c of await msCells(st.tab)) {
+      if (c.date > st.visMax) { st.visMax = c.date; grew = true; } // 진행은 화면의 마지막 날짜로 본다
+      if (st.seen.has(c.date)) continue;
+      st.seen.add(c.date);
+      if (c.date > st.maxDate) st.maxDate = c.date;
+      if (c.blocked && c.date >= st.today && c.date < st.limit) {
+        st.blocked.push(c.date);
+        if (!st.covered.has(c.date)) st.reasons[c.date] = await msReason(st.tab, c.date);
+      }
+    }
+    if (st.maxDate >= st.limit) { st.done = true; break; }
+    st.stall = grew ? 0 : st.stall + 1;
+    if (st.stall > 25) { st.done = true; st.note = `스크롤 멈춤 (마지막 ${st.maxDate}) — 결과를 쓰지 말 것`; break; }
+    await st.tab.mouse.move(700, 600);
+    if (st.stall && st.stall % 5 === 0) { await st.tab.mouse.wheel(0, -900); await sleep(800); }
+    await st.tab.mouse.wheel(0, st.stall ? 300 : 600);
+    await sleep(st.stall ? 1200 : 500);
+  }
+  if (st.done && st.tab) { await closeTab(st.tab); st.tab = null; }
+  st.minStay = Object.keys(st.reasons).filter((d) => /최소 숙박/.test(st.reasons[d])).sort();
+  st.complete = st.done && st.maxDate >= st.limit;
+  console.log(`${st.prop}: done=${st.done} complete=${st.complete} 마지막=${st.maxDate} 예약불가=${st.blocked.length} 앱에없음=${Object.keys(st.reasons).length} ${st.note}`);
+  console.log("JSON>" + JSON.stringify({ prop: st.prop, complete: st.complete, minStay: st.minStay, reasons: st.reasons }));
+};
+console.log("minstay-scan 정의됨");

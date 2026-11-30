@@ -4,6 +4,7 @@ import {
   useCleaning,
   saveBookingWithCleaning,
   deleteBookingWithCleaning,
+  useMinStay,
 } from "./useFirestore";
 import arangjaeLogo from "./assets/arangjae_logo.jpeg";
 import { NATIONALITIES } from "./nationalities.js";
@@ -26,6 +27,9 @@ const CHANNEL_MAP = Object.fromEntries(CHANNELS.map((c) => [c.id, c]));
 
 // 에어비앤비 iCal의 막힌 날(Not available). 예약이 아니라서 누를 수 없다.
 const BLOCK_COLOR = "#9CA3AF";
+// 최소 숙박 때문에 에어비앤비에서 못 파는 밤(동기화 때 읽어 둔 것). 막힘보다 옅게.
+const MINSTAY_COLOR = "#E5E7EB";
+const MINSTAY_TEXT = "#4B5563";
 
 const WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"];
 
@@ -160,6 +164,7 @@ export default function App() {
   const araClean = useCleaning("arangjae-ara");
   const maruClean = useCleaning("arangjae-maru");
   const blocks = useBlocks();
+  const minStay = useMinStay();
 
   const bookingsMap = {
     "daol": daol,
@@ -286,6 +291,10 @@ export default function App() {
             <span style={{ ...styles.legendDot, background: BLOCK_COLOR }} />
             막힘
           </span>
+          <span style={styles.legendItem}>
+            <span style={{ ...styles.legendDot, background: MINSTAY_COLOR, boxShadow: `inset 0 0 0 1px ${BLOCK_COLOR}` }} />
+            최소숙박
+          </span>
         </div>
       )}
       {tab === "cleaning" && (
@@ -316,6 +325,7 @@ export default function App() {
             tab={tab}
             bookings={bookingsMap[prop.id].bookings}
             blocks={blocks[prop.id] || []}
+            minStayNights={minStay[prop.id] || []}
             cleaningData={cleaningMap[prop.id].cleaning}
             onAddBooking={() => setModal({ propertyId: prop.id })}
             onClickBooking={(bId) => setDetailModal({ propertyId: prop.id, bookingId: bId })}
@@ -622,7 +632,7 @@ function TodaySummary({
 //  PropertyCalendar
 // ═══════════════════════════════════════
 function PropertyCalendar({
-  property, year, month, tab, bookings, blocks, cleaningData,
+  property, year, month, tab, bookings, blocks, minStayNights, cleaningData,
   onAddBooking, onClickBooking, onClickCleaning,
 }) {
   const daysInMonth = getDaysInMonth(year, month);
@@ -666,6 +676,18 @@ function PropertyCalendar({
   }
   const cellIndex = (date) => Math.round((date - gridStart) / 86400000);
 
+  // 최소 숙박 밤: 지난 날과, 동기화 뒤 예약이 들어온 날은 뺀다. 이어진 밤은 막대 하나로 묶는다.
+  const minStayBars = [];
+  [...minStayNights].sort().forEach((night) => {
+    if (night < todayStr || bookingMap[night]) return;
+    const d = parseDate(night);
+    d.setDate(d.getDate() + 1);
+    const next = toDateStr(d.getFullYear(), d.getMonth(), d.getDate());
+    const last = minStayBars[minStayBars.length - 1];
+    if (last && last.checkOut === night) last.checkOut = next;
+    else minStayBars.push({ id: `minstay-${night}`, checkIn: night, checkOut: next, kind: "minstay" });
+  });
+
   // --- Booking segments & lane assignment for spanning bars ---
   const laneMap = {};
   const segments = [];
@@ -673,7 +695,8 @@ function PropertyCalendar({
     // 막힌 날도 예약과 같은 막대로 그린다. 예약과 겹치면 아래 줄로 내려간다.
     const bars = [
       ...bookings,
-      ...blocks.map((x) => ({ id: `block-${x.checkIn}`, checkIn: x.checkIn, checkOut: x.checkOut, blocked: true })),
+      ...blocks.map((x) => ({ id: `block-${x.checkIn}`, checkIn: x.checkIn, checkOut: x.checkOut, kind: "block" })),
+      ...minStayBars,
     ];
     // Assign lanes (vertical slots) so overlapping bookings don't collide
     const sorted = [...bars].sort((a, b) => a.checkIn.localeCompare(b.checkIn));
@@ -836,9 +859,10 @@ function PropertyCalendar({
 
         {/* Booking spanning bars */}
         {tab === "booking" && segments.map((seg, i) => {
-          const blocked = !!seg.booking.blocked;
+          const kind = seg.booking.kind; // "block" | "minstay" | undefined(예약)
+          const blocked = !!kind;
           const ch = CHANNEL_MAP[seg.booking.channel];
-          const color = blocked ? BLOCK_COLOR : ch ? ch.color : "#94A3B8";
+          const color = kind === "block" ? BLOCK_COLOR : kind === "minstay" ? MINSTAY_COLOR : ch ? ch.color : "#94A3B8";
           // Half the bar height, so the ends are semicircles
           const radiusL = seg.isFirst ? 10 : 0;
           const radiusR = seg.isLast ? 10 : 0;
@@ -868,11 +892,15 @@ function PropertyCalendar({
                 display: "flex",
                 alignItems: "center",
               }}
-              title={blocked ? "에어비앤비에서 막힌 날" : `${seg.booking.guestName} (${ch ? ch.name : ""})`}
+              title={
+                kind === "block" ? "에어비앤비에서 막힌 날"
+                : kind === "minstay" ? "에어비앤비 최소 숙박 때문에 예약 불가 (동기화 때 확인)"
+                : `${seg.booking.guestName} (${ch ? ch.name : ""})`
+              }
             >
               {showName && (
-                <span style={styles.bookingTagText}>
-                  {blocked ? "막힘" : seg.booking.guestName}
+                <span style={{ ...styles.bookingTagText, ...(kind === "minstay" ? { color: MINSTAY_TEXT } : {}) }}>
+                  {kind === "block" ? "막힘" : kind === "minstay" ? "최소숙박" : seg.booking.guestName}
                 </span>
               )}
             </div>

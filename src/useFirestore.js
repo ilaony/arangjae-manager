@@ -30,6 +30,19 @@ export function useBookings(propertyId) {
   return { bookings, loading, bookingsRef };
 }
 
+// 에어비앤비에서 "최소 숙박" 때문에 예약 불가인 밤. /아랑재동기화가 호스트 달력에서 읽어 숙소별 문서로 쓴다.
+// 앱이 직접 계산하지 않는 이유: 호스트가 수동으로 풀어 둔 날까지 막힌 것으로 보이게 되기 때문이다.
+export function useMinStay() {
+  const [minStay, setMinStay] = useState({});
+  useEffect(() => {
+    const unsub = onSnapshot(collection(db, "minstay"), (snapshot) => {
+      setMinStay(Object.fromEntries(snapshot.docs.map((d) => [d.id, d.data().nights || []])));
+    }, () => {});
+    return unsub;
+  }, []);
+  return minStay;
+}
+
 // 숙소별 청소 데이터 실시간 구독 (date를 doc ID로 사용)
 export function useCleaning(propertyId) {
   const [cleaning, setCleaning] = useState([]);
