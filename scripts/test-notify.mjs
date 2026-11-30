@@ -409,6 +409,11 @@ assert.equal(parseMail(M("express@airbnb.com", "RE: [마루] 예약(11월 21일~
   assert.equal(r.action, "stop", r.note);
   assert.match(r.note, /다올, 2026-11-30 입실/);
   assert.equal(io.db.bookings.daol.length, 0);
+  // 경고 뒤에 휴대폰 알림이 와도 정상 등록된다 (막바지 메일은 아무 흔적도 남기지 않는다)
+  r = await handle(io, B("신규 예약: 2026년 11월 30일 (월)부터 4박 //#6576348933 1 x Three-Bedroom Apartment<br> 총 요금: KRW 564080.00"));
+  assert.equal(r.action, "added", r.note);
+  assert.deepEqual([io.db.bookings.daol[0].checkIn, io.db.bookings.daol[0].checkOut], ["2026-11-30", "2026-12-04"]);
+  assert.ok(io.db.cleaning.daol["2026-12-04"]);
   // 알림이 먼저 넣었음 → 조용히 넘어감
   io = fakeIo({ bookings: { daol: [{ checkIn: "2026-11-30", checkOut: "2026-12-04", bookNumber: "6576348933", guestName: "확인 필요" }] } });
   r = await handle(io, LM);
