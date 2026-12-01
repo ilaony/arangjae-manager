@@ -359,9 +359,13 @@ const changeKey = (name) => `chg_${(name || "").replace(/\s+/g, "").toLowerCase(
 async function handleChangeRequest(io, p) {
   // 이미 완료 처리된 같은 날짜의 요청이 다시 오면(휴대폰 알림이 다시 뜬 경우) 다시 열지 않는다.
   // 2026-11-29 02:02 chg_민지가 이렇게 다시 열려, 반영된 변경이 동기화 보고에 계속 올라왔다.
+  // 앱에 그 날짜의 예약이 실제로 있을 때만 "이미 반영됨"으로 본다. 없으면(그 뒤 날짜가 또 바뀐 경우 등) 새 요청으로 연다.
   const prev = await io.getInbox(changeKey(p.guestName));
   if (prev?.done && prev.checkIn === p.checkIn && prev.checkOut === p.checkOut) {
-    return { ok: true, action: "skip", note: `${p.guestName} 변경 요청(${p.checkIn}~${p.checkOut}) — 이미 반영된 요청이 다시 옴` };
+    for (const prop of PROPS) {
+      const b = (await io.listBookings(prop)).find((x) => sameName(x.guestName, p.guestName) && x.checkIn === p.checkIn && x.checkOut === p.checkOut);
+      if (b) return { ok: true, action: "already", note: `${p.guestName} 변경 요청(${p.checkIn}~${p.checkOut})이 다시 왔지만 이미 반영돼 있음 — ${PROP_LABEL[prop]} ${b.guestName} (${b.bookNumber || "예약번호 없음"})` };
+    }
   }
   await io.putInbox(changeKey(p.guestName), { guestName: p.guestName, checkIn: p.checkIn, checkOut: p.checkOut });
   return { ok: true, action: "wait", note: `${p.guestName} 변경 요청(${p.checkIn}~${p.checkOut}) — 변경 완료 알림을 기다림` };

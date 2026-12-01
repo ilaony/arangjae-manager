@@ -285,8 +285,16 @@ r = await handle(io, A(BK_DONE));
 assert.equal(r.action, "changed", r.note);
 assert.equal(io.db.inbox.chg_baekyung.done, true);
 r = await handle(io, A(BK_REQ));
-assert.equal(r.action, "skip", r.note);
+assert.equal(r.action, "already", r.note); // 텔레그램 ℹ️로 "이미 반영돼 있음"을 알린다
+assert.match(r.note, /이미 반영돼 있음 — 다올 Baekyung \(HMZ2SF8XSD\)/);
 assert.equal(io.db.inbox.chg_baekyung.done, true);
+// 완료 뒤 앱 날짜가 또 바뀌었으면, 같은 날짜 요청이라도 반영된 게 아니므로 새 요청으로 연다
+io.db.bookings.daol[0].checkOut = "2027-07-13";
+r = await handle(io, A(BK_REQ));
+assert.equal(r.action, "wait", r.note);
+assert.ok(!io.db.inbox.chg_baekyung.done);
+io.db.bookings.daol[0].checkOut = "2027-07-11";
+io.db.inbox.chg_baekyung.done = true;
 // 다른 날짜로 새로 요청하면 다시 연다
 r = await handle(io, A(BK_REQ.replace("7월 11일", "7월 10일")));
 assert.equal(r.action, "wait");

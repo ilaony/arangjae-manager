@@ -182,7 +182,7 @@ async function tell(text) {
   }).catch(() => {});
 }
 
-const ICON = { added: "✅", deleted: "🗑", changed: "🔁", filled: "📝", stop: "⚠️", error: "❌" };
+const ICON = { added: "✅", deleted: "🗑", changed: "🔁", filled: "📝", already: "ℹ️", stop: "⚠️", error: "❌" };
 
 export default async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ ok: false, error: "POST only" });
