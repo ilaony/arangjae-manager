@@ -58,6 +58,9 @@ export function parseBooking({ title, text }) {
     const name = (text.match(/#\s*\d{10}\s*\(([^)]*)\)/) || [])[1];
     return { kind: "booking-cancel", bookNumber: num, guestName: name ? name.trim() : "", rooms };
   }
+  // "SUMIRE ONODERA 님의 메시지" // "おはようございます。" — 게스트 메시지. 이름만 온다.
+  const msg = title.match(/^(.+?)\s*님의 메시지$/);
+  if (msg) return { kind: "booking-message", guestName: msg[1].trim() };
   return { kind: "ignore" };
 }
 
@@ -254,6 +257,87 @@ async function handleBookingCancel(io, p) {
   if (!p.bookNumber) return { ok: false, action: "stop", note: "예약번호를 못 읽음" };
   await io.markCancelled(p.bookNumber);
   return cancelBooking(io, p.bookNumber);
+}
+
+// ── 부킹닷컴 게스트 메시지 → 앱에서 그 이름의 예약을 찾아 텔레그램에 한 줄 보낸다 ──
+// 부킹닷컴 메시지 알림에는 이름만 있다(에어비앤비는 날짜·리스팅이 같이 온다).
+// 같은 게스트는 하루(한국 날짜) 1번만 보낸다 — notify-msg/{이름 열쇠}에 보낸 날짜를 적고 먼저 확인한다.
+// 대화가 길어져도 예약 목록(약 330건 읽기)을 다시 읽지 않게 하려는 것이다.
+
+const nameTokens = (s) => String(s || "").replace(/\u2060/g, "").toLowerCase().split(/[\s,.·/]+/).filter(Boolean);
+// 라틴 문자 1~2글자(Li, Ng, An)는 겹쳐도 같은 사람이라 보기 어렵다
+const significant = (t) => (/[^\x00-\x7f]/.test(t) ? t.length >= 2 : t.length >= 3);
+
+// 대소문자·순서 무시. 짧은 쪽 이름의 단어가 모두 긴 쪽에 있고, 그중 의미 있는 단어가 하나 이상이면 같은 사람.
+// "kumaki" ↔ "Rie Kumaki", "AN HYUNHEE" ↔ "Hyunhee An", "馬 梅甄" ↔ "馬梅甄"(붙여 쓰면 같음)
+export function nameMatches(a, b) {
+  const x = nameTokens(a), y = nameTokens(b);
+  if (!x.length || !y.length) return false;
+  if (x.join("") === y.join("")) return true;
+  const [short, long] = x.length <= y.length ? [x, y] : [y, x];
+  return short.every((t) => long.includes(t)) && short.some(significant);
+}
+
+export const msgKey = (name) => nameTokens(name).sort().join("_").slice(0, 200);
+
+const dayNum = (d) => Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10))) / 86400000;
+const daysBetween = (a, b) => dayNum(b) - dayNum(a);
+
+function describeStay(prop, b, today) {
+  const md = (d, withYear) => `${withYear ? `${d.slice(0, 4)}/` : ""}${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
+  const otherYear = b.checkIn.slice(0, 4) !== today.slice(0, 4);
+  const when = b.checkIn === today ? "오늘 입실"
+    : b.checkOut === today ? "오늘 퇴실"
+    : b.checkIn < today && today < b.checkOut ? "숙박 중"
+    : b.checkIn > today ? `${daysBetween(today, b.checkIn)}일 뒤 입실`
+    : `퇴실 ${daysBetween(b.checkOut, today)}일 지남`;
+  const parts = [
+    `${PROP_LABEL[prop]} ${md(b.checkIn, otherYear)}~${md(b.checkOut)} (${daysBetween(b.checkIn, b.checkOut)}박)`,
+    Number(b.guests) > 0 ? `${b.guests}명` : "인원 미확인",
+  ];
+  if (b.nationality && b.nationality !== "기타") parts.push(b.nationality);
+  parts.push(when);
+  if (b.bookNumber) parts.push(`#${b.bookNumber}`);
+  if (b.memo && b.memo !== AUTO_MEMO) parts.push(`메모: ${String(b.memo).replace(/\s+/g, " ").slice(0, 60)}`);
+  return parts.join(" · ");
+}
+
+async function handleBookingMessage(io, p) {
+  const today = io.today();
+  const key = msgKey(p.guestName);
+  if (key && (await io.getMsgSeen(key))?.date === today) {
+    return { ok: true, action: "skip", note: `${p.guestName} 게스트 정보는 오늘 이미 보냄` };
+  }
+  // 숙박 중 → 가까운 예정 → 최근 퇴실(30일 이내) 순
+  const from = addDays(today, -30);
+  const hits = [], unnamed = [];
+  for (const prop of PROPS) {
+    for (const b of await io.listBookings(prop)) {
+      if (b.channel !== "booking" || !b.checkIn || !b.checkOut || b.checkOut < from) continue;
+      if (nameMatches(b.guestName, p.guestName)) hits.push({ prop, b });
+      else if (b.guestName === PLACEHOLDER_NAME && b.checkOut >= today) unnamed.push({ prop, b });
+    }
+  }
+  const rank = (b) => (b.checkIn <= today && today <= b.checkOut ? 0 : b.checkIn > today ? 1 : 2);
+  hits.sort((m, n) => rank(m.b) - rank(n.b) || (rank(m.b) === 2 ? (m.b.checkOut < n.b.checkOut ? 1 : -1) : (m.b.checkIn < n.b.checkIn ? -1 : 1)));
+  unnamed.sort((m, n) => (m.b.checkIn < n.b.checkIn ? -1 : 1));
+
+  const line = ({ prop, b }) => describeStay(prop, b, today) +
+    (msgKey(b.guestName) === msgKey(p.guestName) || nameTokens(b.guestName).join("") === nameTokens(p.guestName).join("") ? "" : ` (앱 이름: ${b.guestName})`);
+  let note;
+  if (hits.length === 1) note = `${p.guestName} → ${line(hits[0])}`;
+  else if (hits.length > 1) {
+    note = `${p.guestName} — 같은 이름 예약 ${hits.length}건\n` + hits.slice(0, 3).map((h) => `· ${line(h)}`).join("\n") +
+      (hits.length > 3 ? `\n· 외 ${hits.length - 3}건` : "");
+  } else {
+    note = `${p.guestName} — 앱에 이 이름의 부킹닷컴 예약이 없음 (예정·숙박 중·퇴실 30일 이내 중)`;
+    if (unnamed.length) {
+      note += `\n이름 미확인 예약(동기화 전): ` + unnamed.slice(0, 3).map(({ prop, b }) => describeStay(prop, b, today)).join(" / ") +
+        (unnamed.length > 3 ? ` 외 ${unnamed.length - 3}건` : "");
+    }
+  }
+  if (key) await io.putMsgSeen(key, { name: p.guestName, date: today });
+  return { ok: true, action: "guest", note };
 }
 
 // 에어비앤비 신규: 예약 알림(이름·날짜) + 자동 답변(리스팅·이름·날짜) + iCal(예약코드)을 맞춘다.
@@ -588,6 +672,7 @@ async function handleOne(io, input) {
     case "booking-new": return { parsed: p, ...(await handleBookingNew(io, p)) };
     case "booking-cancel": return { parsed: p, ...(await handleBookingCancel(io, p)) };
     case "booking-lastminute": return { parsed: p, ...(await handleBookingLastMinute(io, p)) };
+    case "booking-message": return { parsed: p, ...(await handleBookingMessage(io, p)) };
     case "airbnb-notice":
     case "airbnb-reply": return { parsed: p, ...(await handleAirbnbPiece(io, p)) };
     case "airbnb-cancel": return { parsed: p, ...(await handleAirbnbCancel(io, p)) };

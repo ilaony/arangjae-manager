@@ -1,9 +1,9 @@
 // node scripts/test-notify.mjs — 텔레그램에 쌓인 실제 알림 문구로 api/_notify-lib.js 를 검증한다.
 import assert from "node:assert/strict";
-import { handle, parse, propFromName, AUTO_MEMO, parseMail, toNationality, parseIcal } from "../api/_notify-lib.js";
+import { handle, parse, propFromName, AUTO_MEMO, parseMail, toNationality, parseIcal, nameMatches, msgKey } from "../api/_notify-lib.js";
 
 function fakeIo({ bookings = {}, cleaning = {}, ical = {} }) {
-  const db = { bookings: structuredClone(bookings), cleaning: structuredClone(cleaning), inbox: {}, log: {} };
+  const db = { bookings: structuredClone(bookings), cleaning: structuredClone(cleaning), inbox: {}, log: {}, msg: {} };
   for (const p of ["arangjae-ara", "arangjae-maru", "daol"]) { db.bookings[p] ||= []; db.cleaning[p] ||= {}; }
   return {
     db,
@@ -30,6 +30,8 @@ function fakeIo({ bookings = {}, cleaning = {}, ical = {} }) {
     getInbox: async (k) => db.inbox[k] || null,
     listInbox: async (prefix) => Object.entries(db.inbox).filter(([k]) => k.startsWith(prefix)).map(([, v]) => v),
     putInbox: async (k, o) => { db.inbox[k] = o; },
+    getMsgSeen: async (k) => db.msg[k] || null,
+    putMsgSeen: async (k, o) => { db.msg[k] = o; },
     wasCancelled: async (n) => !!db.log[n],
     markCancelled: async (n) => { db.log[n] = true; },
     ical: async (p) => ical[p] || [],
@@ -61,7 +63,7 @@ assert.equal(propFromName(p.rooms[0]), "daol");
 p = parse(B("취소//#6266685684 (Ying Ding) <br>1 x Three-Bedroom Apartment"));
 assert.deepEqual([p.kind, p.bookNumber, p.guestName, p.rooms], ["booking-cancel", "6266685684", "Ying Ding", ["Three-Bedroom Apartment"]]);
 p = parse(B("SUMIRE ONODERA 님의 메시지//おはようございます。"));
-assert.equal(p.kind, "ignore");
+assert.deepEqual([p.kind, p.guestName], ["booking-message", "SUMIRE ONODERA"]);
 p = parse(B("일간 보고서 (Daol Stay).esc//당일 현황 업데이트를 여기서 확인하실 수 있습니다."));
 assert.equal(p.kind, "ignore");
 
@@ -482,6 +484,55 @@ assert.equal(io.db.bookings["arangjae-ara"].length, 1);
     { checkIn: "2026-12-09", checkOut: "2026-12-12", code: "HM83ZAK5JM", blocked: false },
     { checkIn: "2026-11-30", checkOut: "2026-12-01", code: "", blocked: true },
   ]);
+}
+
+// ── 부킹닷컴 게스트 메시지 → 예약 정보 (하루 1번) ──
+assert.ok(nameMatches("kumaki", "Rie Kumaki"));
+assert.ok(nameMatches("KUMAKI RIE", "Rie Kumaki"));
+assert.ok(nameMatches("AN HYUNHEE", "Hyunhee An"));
+assert.ok(nameMatches("馬 梅甄", "馬梅甄"));
+assert.ok(!nameMatches("Li Wei", "Li Na"));
+assert.ok(!nameMatches("Li", "Li Wei")); // 두 글자 단어만 겹치면 같은 사람으로 보지 않는다
+assert.ok(!nameMatches("Kim Dayoung", "Kim Minji"));
+assert.ok(!nameMatches("확인 필요", "Rie Kumaki"));
+assert.equal(msgKey("Rie Kumaki"), msgKey("KUMAKI  rie"));
+{
+  const bk = (o) => ({ channel: "booking", guests: 0, nationality: "기타", memo: "", ...o });
+  const io = fakeIo({ bookings: {
+    "arangjae-ara": [bk({ guestName: "kumaki", checkIn: "2026-11-25", checkOut: "2026-11-28", bookNumber: "6580304053", guests: 5, nationality: "일본" })],
+    "arangjae-maru": [bk({ guestName: "확인 필요", checkIn: "2026-12-05", checkOut: "2026-12-07", bookNumber: "5900000001", memo: AUTO_MEMO })],
+    daol: [
+      bk({ guestName: "Kim Minji", checkIn: "2026-12-20", checkOut: "2026-12-22", bookNumber: "5900000002", guests: 2, nationality: "한국", memo: "늦은 체크인" }),
+      bk({ guestName: "Kim Minji", checkIn: "2026-09-01", checkOut: "2026-09-03", bookNumber: "5900000003" }), // 30일 넘게 지난 예약은 뺀다
+      { channel: "airbnb", guestName: "Rie Kumaki", checkIn: "2026-11-25", checkOut: "2026-11-27", bookNumber: "HMAAAAAAAA" }, // 부킹닷컴 예약만 본다
+    ],
+  } });
+  let r = await handle(io, B("Rie Kumaki 님의 메시지//감사합니다. 매우 편안하게 지내고 있습니다!"));
+  assert.equal(r.action, "guest");
+  assert.equal(r.note, "Rie Kumaki → 아라 11/25~11/28 (3박) · 5명 · 일본 · 숙박 중 · #6580304053 (앱 이름: kumaki)");
+  // 같은 날 두 번째 메시지 → 보내지 않음
+  r = await handle(io, B("Rie Kumaki 님의 메시지//타월 더 있나요?"));
+  assert.equal(r.action, "skip");
+  // 다음 날에는 다시 보냄
+  io.today = () => "2026-11-27";
+  assert.equal((await handle(io, B("Rie Kumaki 님의 메시지//체크아웃 몇 시죠?"))).action, "guest");
+  io.today = () => "2026-11-26";
+
+  r = await handle(io, B("Kim Minji 님의 메시지//안녕하세요"));
+  assert.equal(r.note, "Kim Minji → 다올 12/20~12/22 (2박) · 2명 · 한국 · 24일 뒤 입실 · #5900000002 · 메모: 늦은 체크인");
+
+  // 앱에 없는 이름 → 이름 미확인 예약을 후보로
+  r = await handle(io, B("Yuki Tanaka 님의 메시지//Hello"));
+  assert.equal(r.action, "guest");
+  assert.match(r.note, /^Yuki Tanaka — 앱에 이 이름의 부킹닷컴 예약이 없음/);
+  assert.match(r.note, /이름 미확인 예약\(동기화 전\): 마루 12\/5~12\/7 \(2박\) · 인원 미확인 · 9일 뒤 입실 · #5900000001$/);
+
+  // 같은 이름 여러 건 → 숙박 중 먼저
+  io.db.bookings["arangjae-ara"].push(bk({ guestName: "Rie Kumaki", checkIn: "2027-01-10", checkOut: "2027-01-12", bookNumber: "5900000004" }));
+  io.today = () => "2026-11-28";
+  r = await handle(io, B("RIE KUMAKI 님의 메시지//again"));
+  assert.equal(r.note.split("\n").length, 3);
+  assert.match(r.note, /같은 이름 예약 2건\n· 아라 11\/25~11\/28 .*오늘 퇴실.*\n· 아라 2027\/1\/10~1\/12/);
 }
 
 console.log("모든 테스트 통과");

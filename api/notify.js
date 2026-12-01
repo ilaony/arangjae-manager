@@ -155,6 +155,9 @@ function makeIo(key) {
       } while (token);
       return out;
     },
+    // 부킹닷컴 게스트 메시지 — 게스트별로 마지막에 정보를 보낸 날짜
+    getMsgSeen: (k) => get(`notify-msg/${encodeURIComponent(k)}`),
+    putMsgSeen: (k, obj) => put(`notify-msg/${encodeURIComponent(k)}`, { ...obj, at: new Date().toISOString() }),
     putInbox: (k, obj) => put(`notify-inbox/${k}`, { ...stripMeta(obj), updatedAt: new Date().toISOString() }),
     async wasCancelled(bookNumber) { return !!(await get(`notify-log/${bookNumber}`)); },
     markCancelled: (bookNumber) => put(`notify-log/${bookNumber}`, { cancelledAt: new Date().toISOString() }),
@@ -182,7 +185,7 @@ async function tell(text) {
   }).catch(() => {});
 }
 
-const ICON = { added: "✅", deleted: "🗑", changed: "🔁", filled: "📝", already: "ℹ️", stop: "⚠️", error: "❌" };
+const ICON = { added: "✅", deleted: "🗑", changed: "🔁", filled: "📝", already: "ℹ️", guest: "👤", stop: "⚠️", error: "❌" };
 
 export default async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ ok: false, error: "POST only" });
@@ -202,7 +205,7 @@ export default async function handler(req, res) {
       ? { source: "mail", from: body.from, subject: body.subject, body: body.body }
       : { app: body.app, message: body.message };
     const result = await handle(makeIo(process.env.FIREBASE_API_KEY), input);
-    const tag = body.source === "mail" ? "[메일 반영]" : "[앱 반영]";
+    const tag = result.action === "guest" ? "[게스트]" : body.source === "mail" ? "[메일 반영]" : "[앱 반영]";
     if (ICON[result.action]) await tell(`${ICON[result.action]} ${tag} ${result.note}`);
     return res.status(200).json(result);
   } catch (e) {
