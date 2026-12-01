@@ -278,6 +278,35 @@ io = fakeIo({ ical: bkIcal });
 r = await handle(io, A(BK_DONE));
 assert.equal(r.action, "stop");
 
+// 완료된 뒤 같은 요청 알림이 다시 와도 요청을 다시 열지 않는다 (실제 사례: chg_민지 11-27 완료 → 11-29 02:02 같은 요청 재수신)
+io = fakeIo({ bookings: { daol: [bkBooking()] }, cleaning: { daol: { "2027-07-12": { auto: true, cleaner: "" } } }, ical: bkIcal });
+await handle(io, A(BK_REQ));
+r = await handle(io, A(BK_DONE));
+assert.equal(r.action, "changed", r.note);
+assert.equal(io.db.inbox.chg_baekyung.done, true);
+r = await handle(io, A(BK_REQ));
+assert.equal(r.action, "skip", r.note);
+assert.equal(io.db.inbox.chg_baekyung.done, true);
+// 다른 날짜로 새로 요청하면 다시 연다
+r = await handle(io, A(BK_REQ.replace("7월 11일", "7월 10일")));
+assert.equal(r.action, "wait");
+assert.ok(!io.db.inbox.chg_baekyung.done);
+assert.equal(io.db.inbox.chg_baekyung.checkOut, "2027-07-10");
+
+// 앱이 이미 요청 날짜대로면(사장님이 먼저 고침) 완료 알림 때 요청도 닫는다
+io = fakeIo({ bookings: { daol: [{ ...bkBooking(), checkOut: "2027-07-11" }] }, ical: bkIcal });
+await handle(io, A(BK_REQ));
+r = await handle(io, A(BK_DONE));
+assert.equal(r.action, "skip", r.note);
+assert.equal(io.db.inbox.chg_baekyung.done, true);
+
+// 요청 날짜가 앱과 안 맞으면(요청과 다르게 반영) 닫지 않는다
+io = fakeIo({ bookings: { daol: [{ ...bkBooking(), checkOut: "2027-07-11" }] }, ical: bkIcal });
+await handle(io, A(BK_REQ.replace("7월 11일", "7월 10일")));
+r = await handle(io, A(BK_DONE));
+assert.equal(r.action, "skip", r.note);
+assert.ok(!io.db.inbox.chg_baekyung.done);
+
 
 // ── 보류된 취소 (실제 사례: David 9:41 취소 알림 → iCal에 아직 있음 → 11:51 倩雯 같은 날짜 신규) ──
 const DAVID_CANCEL = "David 님이 예약을 취소했습니다//취소된 예약은 2026년 12월 31일 ~ 2027년 1월 2일에 예정된 [마루]신축 엘리베이터/독립 욕실2개/명동/광장시장/넓은 가족실/짐보관가능 리스팅에 대한 것으로, 해당 날짜에 새로운 예약을 받으실 수 있도록 달력에도 반영되었습니다.";

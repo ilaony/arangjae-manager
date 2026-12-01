@@ -357,6 +357,12 @@ async function handleAirbnbCancel(io, p) {
 const changeKey = (name) => `chg_${(name || "").replace(/\s+/g, "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "")}`;
 
 async function handleChangeRequest(io, p) {
+  // 이미 완료 처리된 같은 날짜의 요청이 다시 오면(휴대폰 알림이 다시 뜬 경우) 다시 열지 않는다.
+  // 2026-11-29 02:02 chg_민지가 이렇게 다시 열려, 반영된 변경이 동기화 보고에 계속 올라왔다.
+  const prev = await io.getInbox(changeKey(p.guestName));
+  if (prev?.done && prev.checkIn === p.checkIn && prev.checkOut === p.checkOut) {
+    return { ok: true, action: "skip", note: `${p.guestName} 변경 요청(${p.checkIn}~${p.checkOut}) — 이미 반영된 요청이 다시 옴` };
+  }
   await io.putInbox(changeKey(p.guestName), { guestName: p.guestName, checkIn: p.checkIn, checkOut: p.checkOut });
   return { ok: true, action: "wait", note: `${p.guestName} 변경 요청(${p.checkIn}~${p.checkOut}) — 변경 완료 알림을 기다림` };
 }
@@ -381,6 +387,11 @@ async function handleChangeDone(io, p) {
     if (e && (e.checkIn !== c.b.checkIn || e.checkOut !== c.b.checkOut)) changed.push({ ...c, checkIn: e.checkIn, checkOut: e.checkOut });
   }
   if (!changed.length) {
+    // 앱이 이미 요청 날짜대로면(사장님이 먼저 고쳤거나 같은 완료 알림이 또 옴) 요청도 닫는다.
+    // 요청 날짜가 어느 예약과도 안 맞으면 반영된 게 아니므로 열어 둔다.
+    if (req && !req.done && cands.some((c) => c.b.checkIn === req.checkIn && c.b.checkOut === req.checkOut)) {
+      await io.putInbox(changeKey(p.guestName), { ...req, done: true });
+    }
     return { ok: true, action: "skip", note: `${p.guestName} 예약 변경 완료 — iCal 날짜가 이미 앱과 같음 (${cands.map((c) => c.b.bookNumber).join(", ")})` };
   }
   if (changed.length > 1) {
