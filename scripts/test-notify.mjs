@@ -535,4 +535,36 @@ assert.equal(msgKey("Rie Kumaki"), msgKey("KUMAKI  rie"));
   assert.match(r.note, /같은 이름 예약 2건\n· 아라 11\/25~11\/28 .*오늘 퇴실.*\n· 아라 2027\/1\/10~1\/12/);
 }
 
+// ── 취소된 예약의 짝짓기 문서가 같은 날짜의 새 예약을 막지 않는다 (2026-12-04 Youjin → 성아) ──
+{
+  const ara = "arangjae-ara";
+  const stale = { noticeName: "Youjin", checkIn: "2026-12-25", checkOut: "2026-12-27", code: "HMQF3839EA", prop: ara, done: true };
+  const notice = A("성아님이 예약하셨습니다.//성아님이 2026년 12월 25일~27일에 호스트님의 숙소를 예약했습니다.");
+
+  // Youjin 코드는 iCal에서 사라졌고, 같은 날짜에 새 코드가 있다 → 새 예약으로 등록
+  let io = fakeIo({ ical: { [ara]: [{ code: "HM8ZWWYNSF", checkIn: "2026-12-25", checkOut: "2026-12-27" }] } });
+  io.db.inbox["abnb_12-25_12-27"] = { ...stale };
+  let r = await handle(io, notice);
+  assert.equal(r.action, "added");
+  assert.deepEqual(io.db.bookings[ara].map((b) => [b.bookNumber, b.guestName]), [["HM8ZWWYNSF", "성아"]]);
+  assert.equal(io.db.inbox["abnb_12-25_12-27"].code, "HM8ZWWYNSF");
+  assert.equal(io.db.inbox["abnb_12-25_12-27"].noticeName, "성아");
+  assert.equal(io.db.inbox["abnb_12-25_12-27"].done, true);
+
+  // 메일이 먼저 넣었으면 → 이미 앱에 있음으로 넘어감(경고 없음)
+  io = fakeIo({ ical: { [ara]: [{ code: "HM8ZWWYNSF", checkIn: "2026-12-25", checkOut: "2026-12-27" }] },
+    bookings: { [ara]: [{ bookNumber: "HM8ZWWYNSF", guestName: "성아 강", checkIn: "2026-12-25", checkOut: "2026-12-27" }] } });
+  io.db.inbox["abnb_12-25_12-27"] = { ...stale };
+  r = await handle(io, notice);
+  assert.equal(r.action, "skip");
+  assert.equal(io.db.bookings[ara].length, 1);
+
+  // 완료 문서의 예약이 아직 iCal에 살아 있으면 지금처럼 이름이 다르다고 멈춘다
+  io = fakeIo({ ical: { [ara]: [{ code: "HMQF3839EA", checkIn: "2026-12-25", checkOut: "2026-12-27" }] } });
+  io.db.inbox["abnb_12-25_12-27"] = { ...stale };
+  r = await handle(io, notice);
+  assert.equal(r.action, "stop");
+  assert.match(r.note, /이름이 다름/);
+}
+
 console.log("모든 테스트 통과");

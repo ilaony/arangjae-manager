@@ -346,7 +346,18 @@ async function handleBookingMessage(io, p) {
 //   자동 답변만: 리스팅으로 숙소를 정하고, 그 숙소 iCal에서 같은 날짜의 새 예약
 // 먼저 온 쪽으로 이미 등록했으면, 나중에 온 쪽이 숙소·이름이 같은지 다시 확인한다.
 async function handleAirbnbPiece(io, p) {
-  const prev = (await io.getInbox(p.key)) || {};
+  let prev = (await io.getInbox(p.key)) || {};
+
+  // 짝짓기 문서는 날짜로만 이름이 정해진다(abnb_12-25_12-27). 그래서 취소된 예약의 완료 문서가 남아 있으면
+  // 같은 날짜의 새 예약이 그 문서와 비교돼 "이름이 다름"으로 멈췄다(2026-12-04 Youjin 취소 → 성아 예약).
+  // 완료 문서의 예약코드가 iCal에서 사라졌으면 끝난 일이므로 새 예약으로 다시 시작한다.
+  if (prev.done && prev.code) {
+    let live = false;
+    for (const prop of prev.prop ? [prev.prop] : PROPS) {
+      if ((await io.ical(prop)).some((e) => e.code === prev.code)) { live = true; break; }
+    }
+    if (!live) prev = {};
+  }
 
   if (prev.done) {
     const label = p.kind === "airbnb-reply" ? "자동 답변" : "예약 알림";
