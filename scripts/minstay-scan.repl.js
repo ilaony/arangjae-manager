@@ -1,7 +1,9 @@
 // 에어비앤비 호스트 달력에서 "최소 숙박" 때문에 예약 불가인 날을 찾는다.
-// /아랑재동기화 §1-2에서 쓴다. 이 파일 내용을 그대로 mcp__aside__repl 에 붙여 넣어 정의한 뒤,
-//   var stDaol = msState("daol"); await msScan(stDaol);   // done=false 면 await msScan(stDaol) 다시(한 호출 100초)
+// /아랑재동기화 §1-2에서 쓴다. 이 파일 내용을 mcp__aside__repl 에서 정의한 뒤, 숙소마다 REPL 호출을 나눠서
+//   var stDaol = msState("daol"); await msOpen(stDaol);   // 호출 1: 달력 탭만 연다
+//   await msScan(stDaol);                                 // 호출 2~: done=false 면 다시(한 호출 30초)
 // 끝나면 st.minStay 가 그 숙소의 최소 숙박 날짜 배열(밤 기준 YYYY-MM-DD)이다.
+// 탭 열기와 스캔을 한 호출에 묶으면 Aside가 꺼지기 쉽다(2026-12-03: 묶어서 4번 연속 꺼짐 → 나눠서 아라·마루 끊김 없이 완료).
 //
 // 동작: 달력을 1년치 아래로 훑으며 날짜 칸의 화면 낭독용 문구에서 "예약 불가"를 읽는다.
 // 그중 앱(Firestore)에 예약이 없는 날만 눌러 오른쪽 패널의 이유를 읽는다("최소 숙박 일수가 2박으로…").
@@ -82,21 +84,26 @@ var msReason = async (tab, date) => {
   return r;
 };
 
+// 달력 탭을 연다. msScan 과 같은 REPL 호출에서 부르지 않는다(위 머리말 참고).
+var msOpen = async (st) => {
+  st.tab = await openTab(`https://www.airbnb.co.kr/multicalendar/${st.listing}`);
+  await sleep(4000);
+  st.stall = 0; st.done = false; st.note = ""; st.visMax = "";
+  const cells = await msCells(st.tab);
+  console.log(`${st.prop}: 달력 열림, 읽힌 칸 ${cells.length}개 (마지막 ${cells.at(-1)?.date || "-"}) — 다음 호출에서 await msScan(...)`);
+};
+
 var msScan = async (st) => {
   const t0 = Date.now();
+  if (!st.tab) { console.log(`${st.prop}: 탭이 없다 — 먼저 별도 호출로 await msOpen(...)`); return; }
   if (!st.seen) {
     st.covered = await msCovered(st.prop);
     st.today = msToday();
     st.limit = `${Number(st.today.slice(0, 4)) + 1}${st.today.slice(4)}`; // 1년
     st.seen = new Set(); st.blocked = []; st.reasons = {}; st.maxDate = "";
   }
-  if (!st.tab) {
-    st.tab = await openTab(`https://www.airbnb.co.kr/multicalendar/${st.listing}`);
-    await sleep(4000);
-    st.stall = 0; st.done = false; st.note = ""; st.visMax = "";
-  }
   await st.tab.mouse.move(700, 600);
-  while (!st.done && Date.now() - t0 < 100000) {
+  while (!st.done && Date.now() - t0 < (st.callMs || 30000)) {
     let grew = false;
     for (const c of await msCells(st.tab)) {
       if (c.date > st.visMax) { st.visMax = c.date; grew = true; } // 진행은 화면의 마지막 날짜로 본다
