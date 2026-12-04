@@ -93,6 +93,14 @@ var msOpen = async (st) => {
   console.log(`${st.prop}: 달력 열림, 읽힌 칸 ${cells.length}개 (마지막 ${cells.at(-1)?.date || "-"}) — 다음 호출에서 await msScan(...)`);
 };
 
+// 달력을 아래로(dy>0) 움직인다. 마우스 휠은 달력 스크롤 영역 밖을 가리키면 먹지 않아
+// 1월 말에서 "스크롤 멈춤"으로 끝나곤 했다(2026-12-03·04 세 번). 스크롤 영역을 직접 움직인다.
+var msScroll = async (tab, dy) => tab.evaluate((dy) => {
+  let e = document.querySelector("section[aria-label]");
+  while (e && !(e.scrollHeight > e.clientHeight + 10 && /(auto|scroll)/.test(getComputedStyle(e).overflowY))) e = e.parentElement;
+  (e || document.scrollingElement).scrollBy(0, dy);
+}, dy);
+
 var msScan = async (st) => {
   const t0 = Date.now();
   if (!st.tab) { console.log(`${st.prop}: 탭이 없다 — 먼저 별도 호출로 await msOpen(...)`); return; }
@@ -102,7 +110,6 @@ var msScan = async (st) => {
     st.limit = `${Number(st.today.slice(0, 4)) + 1}${st.today.slice(4)}`; // 1년
     st.seen = new Set(); st.blocked = []; st.reasons = {}; st.maxDate = "";
   }
-  await st.tab.mouse.move(700, 600);
   while (!st.done && Date.now() - t0 < (st.callMs || 30000)) {
     let grew = false;
     for (const c of await msCells(st.tab)) {
@@ -118,14 +125,21 @@ var msScan = async (st) => {
     if (st.maxDate >= st.limit) { st.done = true; break; }
     st.stall = grew ? 0 : st.stall + 1;
     if (st.stall > 25) { st.done = true; st.note = `스크롤 멈춤 (마지막 ${st.maxDate}) — 결과를 쓰지 말 것`; break; }
-    await st.tab.mouse.move(700, 600);
-    if (st.stall && st.stall % 5 === 0) { await st.tab.mouse.wheel(0, -900); await sleep(800); }
-    await st.tab.mouse.wheel(0, st.stall ? 300 : 600);
+    if (st.stall && st.stall % 5 === 0) { await msScroll(st.tab, -900); await sleep(800); }
+    await msScroll(st.tab, st.stall ? 300 : 600);
     await sleep(st.stall ? 1200 : 500);
   }
   if (st.done && st.tab) { await closeTab(st.tab); st.tab = null; }
   st.minStay = Object.keys(st.reasons).filter((d) => /최소 숙박/.test(st.reasons[d])).sort();
-  st.complete = st.done && st.maxDate >= st.limit;
+  // 범위 안 날짜를 하나라도 못 읽었으면 완료가 아니다(시작 위치가 중간이었거나 달이 통째로 건너뛰어진 경우).
+  // 오늘 칸은 문구 형식이 달라 읽히지 않으므로 내일부터 센다.
+  st.unseen = [];
+  for (let t = new Date(st.today + "T00:00:00Z"), first = true; t < new Date(st.limit + "T00:00:00Z"); t.setUTCDate(t.getUTCDate() + 1), first = false) {
+    const d = t.toISOString().slice(0, 10);
+    if (!first && !st.seen.has(d)) st.unseen.push(d);
+  }
+  st.complete = st.done && st.maxDate >= st.limit && st.unseen.length === 0;
+  if (st.done && st.unseen.length) st.note += ` 못 읽은 날 ${st.unseen.length}일 (${st.unseen[0]}~) — 결과를 쓰지 말 것`;
   console.log(`${st.prop}: done=${st.done} complete=${st.complete} 마지막=${st.maxDate} 예약불가=${st.blocked.length} 앱에없음=${Object.keys(st.reasons).length} ${st.note}`);
   console.log("JSON>" + JSON.stringify({ prop: st.prop, complete: st.complete, minStay: st.minStay, reasons: st.reasons }));
 };
