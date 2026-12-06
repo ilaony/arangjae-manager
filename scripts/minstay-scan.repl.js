@@ -6,8 +6,8 @@
 // 탭 열기와 스캔을 한 호출에 묶으면 Aside가 꺼지기 쉽다(2026-12-03: 묶어서 4번 연속 꺼짐 → 나눠서 아라·마루 끊김 없이 완료).
 //
 // 동작: 달력을 1년치 아래로 훑으며 날짜 칸의 화면 낭독용 문구에서 "예약 불가"를 읽는다.
-// 그중 앱(Firestore)에 예약이 없는 날만 눌러 오른쪽 패널의 이유를 읽는다("최소 숙박 일수가 2박으로…").
-// 패널의 "예약 가능으로 설정" 버튼은 절대 누르지 않는다 — 날짜 칸과 닫기 버튼만 누른다.
+// 다 훑은 뒤, 그중 앱(Firestore)에 예약이 없는 날만 그 날짜의 편집 주소로 열어 오른쪽 패널의 이유를 읽는다
+// ("최소 숙박 일수가 2박으로…"). 날짜 칸이든 버튼이든 아무것도 누르지 않는다 — "예약 가능으로 설정"을 누를 일이 없다.
 // Aside가 재시작되면 정의가 사라지므로 다시 붙여 넣는다.
 
 var MS_FB = "https://firestore.googleapis.com/v1/projects/arangjae-manager/databases/(default)/documents";
@@ -51,44 +51,37 @@ var msCells = async (tab) => tab.evaluate((thisYear) => {
   return out;
 }, Number(msToday().slice(0, 4)));
 
-var msClosePanel = async (tab) => {
-  await tab.evaluate(() => {
-    const b = [...document.querySelectorAll("button")].find((x) => /닫기/.test(x.getAttribute("aria-label") || ""));
-    if (b) b.click();
-  });
-  await sleep(600);
-};
-
-// 날짜 하나를 눌러 패널의 이유 문구를 읽는다. 앞 선택이 남아 있으면 "여러 설정…"으로 합쳐 나오므로 먼저 닫는다.
-var msReason = async (tab, date) => {
-  await msClosePanel(tab);
-  const ok = await tab.evaluate(([date, thisYear]) => {
-    const [y, mo, dd] = date.split("-").map(Number);
-    const c = [...document.querySelectorAll('[data-calendar-day="true"]')].find((e) => {
-      const m = (e.closest("section[aria-label]")?.getAttribute("aria-label") || "").match(/^(?:(\d{4})년\s*)?(\d{1,2})월$/);
-      const d = e.innerText.replace(/\s+/g, " ").match(/^\S+요일 (\d{1,2}) /);
-      return m && d && Number(m[1] || thisYear) === y && Number(m[2]) === mo && Number(d[1]) === dd;
-    });
-    if (!c) return false;
-    c.scrollIntoView({ block: "center" });
-    c.querySelector("button").click();
-    return true;
-  }, [date, Number(msToday().slice(0, 4))]);
-  if (!ok) return "(칸 못 찾음)";
-  await sleep(1800);
-  const r = await tab.evaluate(() => {
-    const el = [...document.querySelectorAll("div")].find((d) => /^예약 불가\n/.test(d.innerText) && d.innerText.length < 300);
-    return el ? el.innerText.split("\n").filter(Boolean)[1] || "" : "(패널 못 찾음)";
-  });
-  await msClosePanel(tab);
-  return r;
+// 날짜 하나의 이유 문구를 읽는다. 날짜 칸을 누르지 않고 그 날짜의 편집 주소로 직접 이동한다.
+// 칸을 누르면 달력이 주소를 …/edit-selected-dates/… 로 바꾸는데, 이때 REPL이 탭을 놓쳐 "Page … is disposed"가 났다
+// (12-04 다올, 12-05 마루, 12-06 다올 2번). 직접 이동하면 페이지를 새로 읽으므로 앞 선택이 남지 않고, 아무것도 누르지 않는다.
+// 사이드바 첫 줄의 날짜("12월 15일" / "2027년 3월 4일")가 요청한 날짜와 맞을 때만 읽는다.
+var msReason = async (tab, listing, date) => {
+  await tab.goto(`https://www.airbnb.co.kr/multicalendar/${listing}/edit-selected-dates/${date}/${date}`);
+  const [y, mo, dd] = date.split("-").map(Number);
+  for (let i = 0; i < 24; i++) {
+    await sleep(500);
+    const r = await tab.evaluate(([y, mo, dd]) => {
+      const sb = [...document.querySelectorAll("section[aria-label]")].find((x) => /사이드바/.test(x.getAttribute("aria-label") || ""));
+      if (!sb) return null;
+      const lines = sb.innerText.split("\n").map((l) => l.trim()).filter(Boolean);
+      const h = (lines[0] || "").match(/^(?:(\d{4})년\s*)?(\d{1,2})월\s*(\d{1,2})일/);
+      if (!h || Number(h[2]) !== mo || Number(h[3]) !== dd || (h[1] && Number(h[1]) !== y)) return null;
+      if (lines[1] === "예약 가능") return "예약 가능";
+      if (lines[1] !== "예약 불가") return null;
+      return lines[2] || "";
+    }, [y, mo, dd]);
+    if (r !== null) return r;
+  }
+  return "(패널 못 찾음)";
 };
 
 // 달력 탭을 연다. msScan 과 같은 REPL 호출에서 부르지 않는다(위 머리말 참고).
 var msOpen = async (st) => {
   st.tab = await openTab(`https://www.airbnb.co.kr/multicalendar/${st.listing}`);
   await sleep(4000);
-  st.stall = 0; st.done = false; st.note = ""; st.visMax = "";
+  st.done = false; st.note = "";
+  if (st.scrolled) { console.log(`${st.prop}: 새 탭 열림 — 1년치 읽기는 끝나 있으니 이유 ${st.pending.length}일만 이어서 읽는다`); return; }
+  st.stall = 0; st.visMax = "";
   const cells = await msCells(st.tab);
   console.log(`${st.prop}: 달력 열림, 읽힌 칸 ${cells.length}개 (마지막 ${cells.at(-1)?.date || "-"}) — 다음 호출에서 await msScan(...)`);
 };
@@ -103,31 +96,52 @@ var msScroll = async (tab, dy) => tab.evaluate((dy) => {
 
 var msScan = async (st) => {
   const t0 = Date.now();
+  const budget = st.callMs || 30000;
   if (!st.tab) { console.log(`${st.prop}: 탭이 없다 — 먼저 별도 호출로 await msOpen(...)`); return; }
   if (!st.seen) {
     st.covered = await msCovered(st.prop);
     st.today = msToday();
     st.limit = `${Number(st.today.slice(0, 4)) + 1}${st.today.slice(4)}`; // 1년
-    st.seen = new Set(); st.blocked = []; st.reasons = {}; st.maxDate = "";
+    st.seen = new Set(); st.blocked = []; st.pending = []; st.reasons = {}; st.maxDate = "";
   }
-  while (!st.done && Date.now() - t0 < (st.callMs || 30000)) {
-    let grew = false;
-    for (const c of await msCells(st.tab)) {
-      if (c.date > st.visMax) { st.visMax = c.date; grew = true; } // 진행은 화면의 마지막 날짜로 본다
-      if (st.seen.has(c.date)) continue;
-      st.seen.add(c.date);
-      if (c.date > st.maxDate) st.maxDate = c.date;
-      if (c.blocked && c.date >= st.today && c.date < st.limit) {
-        st.blocked.push(c.date);
-        if (!st.covered.has(c.date)) st.reasons[c.date] = await msReason(st.tab, c.date);
+  try {
+    // 1단계: 달력을 1년치 훑으며 "예약 불가" 칸만 모은다. 여기서는 아무것도 누르지 않는다.
+    while (!st.scrolled && Date.now() - t0 < budget) {
+      let grew = false;
+      for (const c of await msCells(st.tab)) {
+        if (c.date > st.visMax) { st.visMax = c.date; grew = true; } // 진행은 화면의 마지막 날짜로 본다
+        if (st.seen.has(c.date)) continue;
+        st.seen.add(c.date);
+        if (c.date > st.maxDate) st.maxDate = c.date;
+        if (c.blocked && c.date >= st.today && c.date < st.limit) {
+          st.blocked.push(c.date);
+          if (!st.covered.has(c.date)) st.pending.push(c.date);
+        }
       }
+      if (st.maxDate >= st.limit) { st.scrolled = true; break; }
+      st.stall = grew ? 0 : st.stall + 1;
+      if (st.stall > 25) { st.scrolled = true; st.note = `스크롤 멈춤 (마지막 ${st.maxDate}) — 결과를 쓰지 말 것`; break; }
+      if (st.stall && st.stall % 5 === 0) { await msScroll(st.tab, -900); await sleep(800); }
+      await msScroll(st.tab, st.stall ? 300 : 600);
+      await sleep(st.stall ? 1200 : 500);
     }
-    if (st.maxDate >= st.limit) { st.done = true; break; }
-    st.stall = grew ? 0 : st.stall + 1;
-    if (st.stall > 25) { st.done = true; st.note = `스크롤 멈춤 (마지막 ${st.maxDate}) — 결과를 쓰지 말 것`; break; }
-    if (st.stall && st.stall % 5 === 0) { await msScroll(st.tab, -900); await sleep(800); }
-    await msScroll(st.tab, st.stall ? 300 : 600);
-    await sleep(st.stall ? 1200 : 500);
+    // 2단계: 앱 예약이 없는 막힌 날만 하나씩 주소로 열어 이유를 읽는다(한 날짜 3초 안팎).
+    if (st.scrolled) {
+      while (st.pending.length && Date.now() - t0 < budget) {
+        const d = st.pending[0];
+        st.reasons[d] = await msReason(st.tab, st.listing, d);
+        st.pending.shift();
+      }
+      if (!st.pending.length) st.done = true;
+    }
+  } catch (e) {
+    // 탭을 놓쳤으면 그 탭은 건드리지 않는다(다시 잡다가 Aside가 꺼진 적이 있다).
+    // 1단계가 끝났으면 읽은 결과는 그대로 두고, 다음 호출에서 msOpen(st) → msScan(st)으로 남은 날만 이어 읽는다.
+    st.tab = null;
+    console.log(`${st.prop}: 탭을 놓쳤다 (${e.message.slice(0, 80)}) — 그 탭은 건드리지 말고 별도 호출로 await msOpen(...) 후 다시 msScan. ` +
+      (st.scrolled ? `1년치 읽기는 끝났고 이유 ${st.pending.length}일 남음` : "1년치 읽기 도중이라 처음부터 다시 읽는다"));
+    if (!st.scrolled) { st.seen = null; }
+    return;
   }
   if (st.done && st.tab) { await closeTab(st.tab); st.tab = null; }
   st.minStay = Object.keys(st.reasons).filter((d) => /최소 숙박/.test(st.reasons[d])).sort();
@@ -138,9 +152,10 @@ var msScan = async (st) => {
     const d = t.toISOString().slice(0, 10);
     if (!first && !st.seen.has(d)) st.unseen.push(d);
   }
-  st.complete = st.done && st.maxDate >= st.limit && st.unseen.length === 0;
+  const unreadable = Object.keys(st.reasons).filter((d) => /패널 못 찾음/.test(st.reasons[d]));
+  st.complete = st.done && st.maxDate >= st.limit && st.unseen.length === 0 && unreadable.length === 0;
   if (st.done && st.unseen.length) st.note += ` 못 읽은 날 ${st.unseen.length}일 (${st.unseen[0]}~) — 결과를 쓰지 말 것`;
-  console.log(`${st.prop}: done=${st.done} complete=${st.complete} 마지막=${st.maxDate} 예약불가=${st.blocked.length} 앱에없음=${Object.keys(st.reasons).length} ${st.note}`);
-  console.log("JSON>" + JSON.stringify({ prop: st.prop, complete: st.complete, minStay: st.minStay, reasons: st.reasons }));
+  if (unreadable.length) st.note += ` 이유를 못 읽은 날 ${unreadable.length}일 (${unreadable[0]}~) — 결과를 쓰지 말 것`;
+  console.log(`${st.prop}: done=${st.done} complete=${st.complete} 마지막=${st.maxDate} 예약불가=${st.blocked.length} 앱에없음=${Object.keys(st.reasons).length + st.pending.length} 남은이유=${st.pending.length} ${st.note}`);
+  if (st.done) console.log("JSON>" + JSON.stringify({ prop: st.prop, complete: st.complete, minStay: st.minStay, reasons: st.reasons }));
 };
-console.log("minstay-scan 정의됨");
