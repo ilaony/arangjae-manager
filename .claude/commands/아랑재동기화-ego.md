@@ -37,15 +37,40 @@ console.log({ space: task.spaceId, url: await page.url() });
 // …/groups/home/index.html?…&ses=… 이면 로그인 상태. URL의 ses를 §2에서 쓴다
 ```
 
-**ego lite에는 Aside 보관함이 없다. 그래서 내가 로그인하지 않는다.** `account.booking.com/sign-in`(또는 `auth.booking.com/…`)으로 튕기면 —
+`account.booking.com/sign-in`(또는 `auth.booking.com/…`)으로 튕기면 **먼저 ego lite의 저장된 로그인 팝업으로 내가 로그인해 본다.** 안 되면 사용자에게 넘긴다.
+
+### ⚠️ 비밀번호 화면에서는 화면을 읽지 않는다
+
+**부킹닷컴 비밀번호 입력란은 `type="text"`다.** 채워진 비밀번호가 `snapshot()`·`screenshot()`·`innerText`에 그대로 보인다. 그래서 `auth.booking.com/u/login/password`에서는 —
+
+- `snapshot()`·`screenshot()`을 하지 않고, 페이지 글자를 통째로 읽는 `evaluate`도 하지 않는다
+- 누를 대상은 **선택자로 바로 누른다**(`click("text=ilaony@gmail.com")`, `click('button[type="submit"]')`처럼). 선택자로 누르는 것은 화면 내용을 내게 가져오지 않는다
+- 채워졌는지는 **길이만** 본다: `document.querySelector('input[name="password"]')?.value.length`
+- 값이 보였으면 어디에도 옮기지 않고, 노출 사실을 보고에 적는다
+- 비밀번호를 내가 입력하지 않는다
+
+### A. 저장된 로그인 팝업으로 로그인 (2026-12-09 사용자 허락)
+
+ego lite에 부킹닷컴 로그인 정보가 저장돼 있다. 사용자가 12-09 동기화 전에 로그인할 때 **로그인 아이디가 적힌 작은 팝업이 떠서 그것을 누른 게 전부**였다(비밀번호를 치지 않았다). 같은 날 사용자가 **이 팝업을 내가 눌러도 된다고 허락했다.**
+
+**이 팝업이 내게 보이는지는 아직 모른다.** 웹페이지 안에 그려지는 것(Aside 보관함 카드처럼 iframe·요소)이면 누를 수 있다. 브라우저가 직접 띄우는 자동완성 창이면 페이지 밖이라 보이지 않고, ego 규칙상 브라우저 창은 사용자가 처리한다. **처음 해 본 뒤 결과를 이 절에 적는다.**
+
+1. **아이디 화면**(`account.booking.com/sign-in` 또는 `auth.booking.com/u/login/identifier`): 아이디 입력란을 누른 뒤 1~2초 기다리고 `snapshot({ interactive: true })`로 팝업을 찾는다. 이 화면에는 비밀번호가 없으니 찍어도 된다. 로그인 아이디(`ilaony@gmail.com`)가 적힌 버튼·항목이나 `iframe`이 보이면 누른다
+   - 팝업이 아이디를 채우지 못하면 `ilaony@gmail.com`을 직접 넣고 `button[type="submit"]`을 누른다. 이 주소는 비밀이 아니다(Aside 때도 직접 넣었다)
+   - 버튼은 글자(`다음`/`Next`)가 아니라 `button[type="submit"]`으로 누른다. 화면이 영어로 뜰 때가 있다
+2. **비밀번호 화면**: 위 ⚠️ 규칙을 지킨다. 비밀번호 입력란을 누르고 1~2초 뒤 **선택자로** 팝업을 누른다(`text=ilaony@gmail.com` 등. 1번에서 본 팝업 모양을 따른다). 몇 초 기다려 **URL부터 본다** — `admin.booking.com/…/groups/home`이면 끝, 아직 비밀번호 화면이고 길이가 0보다 크면 `button[type="submit"]`을 누른다
+3. 아이디 화면에서 팝업이 안 보였거나, 비밀번호 화면에서 눌러도 길이가 0이면 **팝업이 내게 보이지 않는 것**이다. 더 시도하지 않고 B로 간다
+4. **6자리 코드 화면이 나오면 즉시 멈추고** B로 간다. 코드는 저장돼 있지 않다
+
+### B. 사용자에게 넘기기
 
 1. `await task.handOff()`로 넘기고 그 호출을 끝낸다
-2. 사용자에게 **"ego lite 창에서 부킹닷컴에 로그인해 주세요"** 라고 요청한다. 6자리 코드 화면도 사용자가 처리한다
+2. 사용자에게 **"ego lite 창에서 부킹닷컴 로그인 팝업(로그인 아이디가 적힌 작은 창)을 눌러 로그인해 주세요"** 라고 요청한다. 6자리 코드 화면도 사용자가 처리한다
 3. 기다리는 동안 **브라우저가 필요 없는 일**(iCal 받기, 앱 데이터 읽기 — §1의 curl, §4)을 먼저 한다
 4. 사용자가 됐다고 하면 `await takeOverTaskSpace(<id>)`로 같은 공간을 되찾고 이어 한다
 5. 끝까지 로그인이 안 되면 보고에 **"부킹닷컴 미조회"** 를 명시한다
 
-사용자가 로그인하는 동안이나 `auth.booking.com/u/login/password` 화면에서는 **`snapshot()`·`screenshot()`을 찍지 않는다** — 비밀번호 입력란이 `type="text"`라 값이 그대로 보인다. 아이디나 비밀번호를 내가 입력하지 않는다.
+사용자가 로그인하는 동안에는 `snapshot()`·`screenshot()`을 찍지 않는다.
 
 ## 1. 에어비앤비 — 호스팅 목록
 
