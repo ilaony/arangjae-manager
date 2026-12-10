@@ -226,8 +226,15 @@ await p.goto("https://www.airbnb.co.kr/hosting?tab=upcoming");
 
 ```bash
 # 토큰은 .claude/settings.local.json 의 permissions.allow 에 있다 (git 추적 안 됨)
-curl -sL "https://www.airbnb.com/calendar/ical/<리스팅ID>.ics?t=<토큰>&locale=ko" -o x.ics
+curl -sL --compressed -m 30 -w '%{http_code}' "https://www.airbnb.com/calendar/ical/<리스팅ID>.ics?t=<토큰>&locale=ko" -o x.ics   # 200이어야 한다
 ```
+
+**받은 파일이 iCal인지 먼저 확인한다**(2026-12-10). 파일이 `BEGIN:VCALENDAR`로 시작하고 응답 코드가 200이어야 한다.
+- 이날 하루에 iCal을 여러 번 받았더니, 에어비앤비가 gzip으로 압축해 보냈다. `--compressed` 없이는 파싱이 깨졌다
+- 이어서 `429`(요청 과다)와 `503 Service Unavailable` HTML 페이지를 돌려줬다
+- 그 HTML을 iCal로 읽으면 **예약이 0건 = 전부 취소**로 보인다. 그래서 **iCal이 아니면 수집 실패로 보고, 그 결과로는 아무것도 지우지 않는다.** §자동 처리 전제 1에 해당한다
+- 대신 브라우저의 호스팅 목록을 바로 전 실행과 비교한다. 같으면 바로 전 iCal로 교차검증한다(그날은 50분 전 결과를 썼다). 보고에는 "iCal 미조회(429)"를 적는다. 몇 분 기다려도 풀리지 않았다
+- **하루에 동기화를 여러 번 돌리면 이렇게 막힐 수 있다**(그날 다섯 번째 실행에서 막혔다)
 
 iCal 파싱 요령:
 
