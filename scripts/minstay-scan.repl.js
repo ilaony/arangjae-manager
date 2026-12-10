@@ -1,5 +1,5 @@
 // 에어비앤비 호스트 달력에서 "최소 숙박" 때문에 예약 불가인 날을 찾는다.
-// /아랑재동기화 §1-2에서 쓴다. 이 파일 내용을 mcp__aside__repl 에서 정의한 뒤, 숙소마다 REPL 호출을 나눠서
+// /아랑재동기화-aside §1-2에서 쓴다. 이 파일 내용을 mcp__aside__repl 에서 정의한 뒤, 숙소마다 REPL 호출을 나눠서
 //   var stDaol = msState("daol"); await msOpen(stDaol);   // 호출 1: 달력 탭만 연다
 //   await msScan(stDaol);                                 // 호출 2~: done=false 면 다시(한 호출 30초)
 // 끝나면 st.minStay 가 그 숙소의 최소 숙박 날짜 배열(밤 기준 YYYY-MM-DD)이다.

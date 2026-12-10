@@ -20,7 +20,7 @@ OUT="$LOGDIR/sync-$(date +%Y%m%d-%H%M).md"
 mkdir -p "$LOGDIR"
 cd "$REPO" || { echo "저장소를 찾을 수 없다: $REPO"; exit 1; }
 
-claude -p "/아랑재동기화 ${DAYS}
+claude -p "/아랑재동기화-aside ${DAYS}
 
 추가 지시: 이 실행은 배치라서 승인할 사람이 없다. **Firestore에 아무것도 쓰지 말고** 대조 보고까지만 하라.
 맨 마지막 줄에 반드시 이 형식 한 줄을 출력하라 — 차이가 없으면 \`RESULT: CLEAN\`, 있으면 \`RESULT: DIFF <건수>건\`." \

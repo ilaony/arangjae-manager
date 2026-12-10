@@ -1,5 +1,5 @@
 // 에어비앤비 호스트 달력에서 "최소 숙박" 때문에 예약 불가인 날을 찾는다 — ego lite(ego-browser) 버전.
-// /아랑재동기화-ego §1-2에서 쓴다. Aside 버전은 minstay-scan.repl.js 이고 동작은 같다.
+// /아랑재동기화 §1-2에서 쓴다. Aside 버전은 minstay-scan.repl.js 이고 동작은 같다.
 //
 // 실행: 숙소마다 한 번. 첫 줄에 인자를 붙여 ego-browser nodejs 에 파이프로 넣는다.
 //   { echo 'const MS_ARGS={space:7,prop:"daol",state:"/abs/ms-daol.json"};'; cat scripts/minstay-scan.ego.js; } | ego-browser nodejs
