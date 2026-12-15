@@ -42,6 +42,14 @@ if (!st || st.today !== today()) {
   st = { prop: MS_ARGS.prop, today: td, limit: `${Number(td.slice(0, 4)) + 1}${td.slice(4)}`, covered,
     seen: [], blocked: [], pending: [], reasons: {}, maxDate: "", scrolled: false, done: false, note: "" };
 }
+// 같은 날 다시 돌릴 때, 지난번에 이유를 못 읽은 날("패널 못 찾음")은 남은 날짜로 되돌려 다시 읽는다(2026-12-15).
+// 전에는 pending이 비어 있어 바로 done이 되고, 못 읽은 날이 그대로 남아 complete=false가 반복됐다.
+if (st.scrolled) {
+  const retry = Object.keys(st.reasons).filter((d) => /패널 못 찾음/.test(st.reasons[d]));
+  for (const d of retry) delete st.reasons[d];
+  if (retry.length) { st.pending = [...new Set([...st.pending, ...retry])].sort(); st.done = false; }
+  st.note = st.note.replace(/ 이유를 못 읽은 날 \d+일 \([^)]*\) — 결과를 쓰지 말 것/g, "");
+}
 const save = () => fs.writeFile(MS_ARGS.state, JSON.stringify(st));
 const covered = new Set(st.covered);
 const seen = new Set(st.seen);
