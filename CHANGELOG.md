@@ -5,7 +5,7 @@
 
 ## 2026-12-16
 
-**ego 동기화: ego lite 0.6.5의 새 작업 공간 함수로 바꿨다**
+**ego 동기화: ego lite 0.6.5의 새 작업 공간 함수로 바꿨다** (03f0a95)
 - 사용자 승인으로 ego lite를 0.6.4.33 → 0.6.5.30으로 업그레이드했다. 사용법 안내(v2.3.1)에서 `taskSpace("이름")`/`taskSpace(<id>)`가 빠지고 `createTaskSpace(이름)`(만들기)·`useTaskSpace(이름 또는 id)`(다시 잡기)로 바뀌었다. 옛 함수는 아직 동작하지만 다음 업데이트에서 없어질 수 있어 미리 바꿨다
 - `scripts/minstay-scan.ego.js`: `useTaskSpace(MS_ARGS.space)`로 바꿨다. `space`에 공간 이름을 넘긴다(숫자 id도 된다)
 - `/아랑재동기화`: 공간을 `createTaskSpace("아랑재 동기화 YYYY-MM-DD HH:MM")`로 만들고 이후 `useTaskSpace`·`takeOverTaskSpace`를 이름으로 부른다. 같은 이름이 있으면 만들기가 실패하므로 이름에 시작 시각을 넣었다. `waitForTimeout`은 새 안내가 권하지 않지만 함수가 남아 있고 검증된 대기라 그대로 뒀다
