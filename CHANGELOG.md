@@ -3,6 +3,14 @@
 앱·알림 연동·동기화 규칙을 바꿀 때마다 여기에 남긴다. 최신이 위.
 각 줄 끝의 괄호는 git 커밋이다. 동기화로 Firestore에 쓴 예약 데이터는 여기 적지 않는다 — 그 기록은 `~/.arangjae-backups/날짜/`에 있다.
 
+## 2026-12-16
+
+**ego 동기화: ego lite 0.6.5의 새 작업 공간 함수로 바꿨다**
+- 사용자 승인으로 ego lite를 0.6.4.33 → 0.6.5.30으로 업그레이드했다. 사용법 안내(v2.3.1)에서 `taskSpace("이름")`/`taskSpace(<id>)`가 빠지고 `createTaskSpace(이름)`(만들기)·`useTaskSpace(이름 또는 id)`(다시 잡기)로 바뀌었다. 옛 함수는 아직 동작하지만 다음 업데이트에서 없어질 수 있어 미리 바꿨다
+- `scripts/minstay-scan.ego.js`: `useTaskSpace(MS_ARGS.space)`로 바꿨다. `space`에 공간 이름을 넘긴다(숫자 id도 된다)
+- `/아랑재동기화`: 공간을 `createTaskSpace("아랑재 동기화 YYYY-MM-DD HH:MM")`로 만들고 이후 `useTaskSpace`·`takeOverTaskSpace`를 이름으로 부른다. 같은 이름이 있으면 만들기가 실패하므로 이름에 시작 시각을 넣었다. `waitForTimeout`은 새 안내가 권하지 않지만 함수가 남아 있고 검증된 대기라 그대로 뒀다
+- 바꾼 스크립트로 다올을 한 번 돌려 확인했다: 108초, `complete=true`, 오전 동기화와 같은 5일. Firestore에는 쓰지 않았다
+
 ## 2026-12-15
 
 **최소숙박 스크립트(ego): 다시 돌리면 못 읽은 날을 다시 읽는다** (7ae500b)

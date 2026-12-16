@@ -2,8 +2,8 @@
 // /아랑재동기화 §1-2에서 쓴다. Aside 버전은 minstay-scan.repl.js 이고 동작은 같다.
 //
 // 실행: 숙소마다 한 번. 첫 줄에 인자를 붙여 ego-browser nodejs 에 파이프로 넣는다.
-//   { echo 'const MS_ARGS={space:7,prop:"daol",state:"/abs/ms-daol.json"};'; cat scripts/minstay-scan.ego.js; } | ego-browser nodejs
-//   space = 이번 동기화의 TaskSpace id, state = 진행 상태를 저장할 절대 경로(숙소마다 다르게)
+//   { echo 'const MS_ARGS={space:"아랑재 동기화 2026-12-16 09:30",prop:"daol",state:"/abs/ms-daol.json"};'; cat scripts/minstay-scan.ego.js; } | ego-browser nodejs
+//   space = 이번 동기화의 TaskSpace 이름(숫자 id도 된다), state = 진행 상태를 저장할 절대 경로(숙소마다 다르게)
 // 끝나면 state 파일에 done·complete·minStay(밤 기준 YYYY-MM-DD 배열)·reasons가 있고, 마지막 줄에 JSON> 를 출력한다.
 // done=false로 끝나면(시간 예산 초과·오류) 같은 명령을 다시 돌린다. 1년치 읽기가 끝났으면 남은 날짜만 이어 읽는다.
 //
@@ -54,7 +54,7 @@ const save = () => fs.writeFile(MS_ARGS.state, JSON.stringify(st));
 const covered = new Set(st.covered);
 const seen = new Set(st.seen);
 
-const task = await taskSpace(MS_ARGS.space);
+const task = await useTaskSpace(MS_ARGS.space); // ego lite 0.6.5부터. 예전 taskSpace(id)는 사용법에서 빠졌다
 const page = await task.newPage(); // 달력은 매번 새 페이지로 연다(같은 탭을 다시 쓰면 스크롤 위치가 남는다)
 
 // 그려진 날짜 칸을 읽는다. 섹션 제목 "12월"(올해) / "2027년 1월"에서 연·월을 얻는다.
