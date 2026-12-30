@@ -96,6 +96,7 @@ const reason = async (date) => {
       const h = (lines[0] || "").match(/^(?:(\d{4})년\s*)?(\d{1,2})월\s*(\d{1,2})일/);
       if (!h || Number(h[2]) !== mo || Number(h[3]) !== dd || (h[1] && Number(h[1]) !== y)) return null;
       if (lines[1] === "예약 가능") return "예약 가능";
+      if (lines[1] === "호스트에 의해 예약 차단") return lines[1]; // 호스트가 직접 막은 날(2026-12-30). 최소 숙박이 아니다
       if (lines[1] !== "예약 불가") return null;
       return lines[2] || "";
     }, [y, mo, dd]);
