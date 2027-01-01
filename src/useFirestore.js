@@ -6,6 +6,7 @@ import {
   setDoc,
   writeBatch,
   query,
+  deleteField,
 } from "firebase/firestore";
 import { db } from "./firebase";
 
@@ -41,6 +42,30 @@ export function useMinStay() {
     return unsub;
   }, []);
   return minStay;
+}
+
+// 직접 보낸 게스트 메시지 체크. 예약마다 문서 하나, 필드는 메시지 key → 보낸 시각(ISO).
+// 못 읽었을 때 빈 목록으로 두면 이미 보낸 것을 또 보내게 되므로 실패를 따로 알린다.
+export function useMessageChecks() {
+  const [state, setState] = useState({ checks: {}, status: "loading" });
+  useEffect(() => {
+    return onSnapshot(collection(db, "msgcheck"), (snapshot) => {
+      setState({ checks: Object.fromEntries(snapshot.docs.map((d) => [d.id, d.data()])), status: "ok" });
+    }, (err) => {
+      console.error(err);
+      setState((prev) => ({ ...prev, status: "error" }));
+    });
+  }, []);
+  return state;
+}
+
+// 필드 하나만 합쳐 쓴다 — 두 사람이 같은 예약의 다른 메시지를 동시에 체크해도 서로 지우지 않는다.
+export function setMessageCheck(docId, key, done) {
+  return setDoc(
+    doc(db, "msgcheck", docId),
+    { [key]: done ? new Date().toISOString() : deleteField() },
+    { merge: true }
+  );
 }
 
 // 숙소별 청소 데이터 실시간 구독 (date를 doc ID로 사용)

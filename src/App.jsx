@@ -5,9 +5,12 @@ import {
   saveBookingWithCleaning,
   deleteBookingWithCleaning,
   useMinStay,
+  useMessageChecks,
+  setMessageCheck,
 } from "./useFirestore";
 import arangjaeLogo from "./assets/arangjae_logo.jpeg";
 import { NATIONALITIES } from "./nationalities.js";
+import { messagesFor, checkDocId } from "./messages.js";
 
 // ─── Constants ───
 const PROPERTIES = [
@@ -165,6 +168,7 @@ export default function App() {
   const maruClean = useCleaning("arangjae-maru");
   const blocks = useBlocks();
   const minStay = useMinStay();
+  const messageChecks = useMessageChecks();
 
   const bookingsMap = {
     "daol": daol,
@@ -258,6 +262,14 @@ export default function App() {
         todayStr={todayStr}
         onShiftDay={shiftDay}
         onGoToday={goToday}
+      />
+
+      <MessageChecklist
+        properties={PROPERTIES}
+        bookingsMap={bookingsMap}
+        messageChecks={messageChecks}
+        date={selectedDate}
+        isToday={selectedDate === todayStr}
       />
 
       {/* Month Navigator */}
@@ -624,6 +636,94 @@ function TodaySummary({
           </div>
         </div>
       ))}
+    </section>
+  );
+}
+
+// ═══════════════════════════════════════
+//  MessageChecklist
+// ═══════════════════════════════════════
+// 그날 호스트가 직접 보내야 하는 메시지. 무엇을 언제 보내는지는 messages.js에 있다.
+function MessageChecklist({ properties, bookingsMap, messageChecks, date, isToday }) {
+  const [open, setOpen] = useState(true);
+  const [copied, setCopied] = useState("");
+  const { checks, status } = messageChecks;
+  if (status === "loading") return null;
+
+  const { groups, total, left, overdue } = messagesFor(date, { properties, bookingsMap, checks, isToday });
+  if (!groups.length && status !== "error") return null;
+
+  const handleCopy = async (id, text) => {
+    if (!(await copyToClipboard(text))) {
+      alert("복사에 실패했습니다.");
+      return;
+    }
+    setCopied(id);
+    setTimeout(() => setCopied((cur) => (cur === id ? "" : cur)), 1500);
+  };
+  const handleToggle = (docId, item) => {
+    if (item.doneAt && !window.confirm(`'${item.label}' 체크를 풀까요?`)) return;
+    setMessageCheck(docId, item.key, !item.doneAt).catch(reportSyncError);
+  };
+
+  return (
+    <section style={styles.msgWrap}>
+      <button onClick={() => setOpen(!open)} aria-expanded={open} style={styles.msgHead}>
+        <span>💬 보낼 메시지 {open ? "▾" : "▸"}</span>
+        <span style={{ ...styles.todayAgg, color: overdue ? "#DC2626" : left ? "#1D4ED8" : "#047857" }}>
+          {total === 0 ? "선택 항목만 있음" : left === 0 ? "모두 보냄 ✓" : `${left}건 남음`}
+          {overdue > 0 && ` · 밀린 것 ${overdue}건 ⚠️`}
+        </span>
+      </button>
+      {status === "error" && (
+        <div style={styles.msgError}>체크 기록을 불러오지 못했습니다. 이미 보낸 메시지인지 확인해 주세요.</div>
+      )}
+      {open && groups.map(({ prop, booking, stage, items }) => {
+        const docId = checkDocId(prop.id, booking.id);
+        const ch = CHANNEL_MAP[booking.channel];
+        return (
+          <div key={docId} style={{ ...styles.msgCard, borderLeft: `3px solid ${prop.color}` }}>
+            <div style={styles.msgGuest}>
+              <span style={{ color: prop.color }}>{prop.name}</span>
+              <span>{booking.guestName}</span>
+              <span style={{ ...styles.msgChannel, background: ch.color }}>{ch.name}</span>
+              <span style={styles.msgStage}>{stage}</span>
+            </div>
+            {items.map((item) => {
+              const id = `${docId}-${item.key}`;
+              return (
+                <div key={item.key} style={styles.msgItem}>
+                  <label style={styles.msgLabel}>
+                    <input
+                      type="checkbox"
+                      checked={!!item.doneAt}
+                      onChange={() => handleToggle(docId, item)}
+                      style={styles.msgBox}
+                    />
+                    <span style={{
+                      color: item.doneAt ? "#94A3B8" : item.overdue ? "#DC2626" : "#334155",
+                      textDecoration: item.doneAt ? "line-through" : "none",
+                    }}>
+                      <span style={styles.msgWhen}>{item.overdue ? "어제" : item.when}</span>
+                      {item.label}
+                      {item.optional && <span style={styles.msgWhen}> (선택)</span>}
+                    </span>
+                  </label>
+                  {item.doneAt ? (
+                    <span style={styles.msgDone}>
+                      {new Date(item.doneAt).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false })} 보냄
+                    </span>
+                  ) : item.text ? (
+                    <button onClick={() => handleCopy(id, item.text)} style={styles.msgCopy}>
+                      {copied === id ? "복사됨 ✓" : "문구 복사"}
+                    </button>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        );
+      })}
     </section>
   );
 }
@@ -1505,6 +1605,41 @@ const styles = {
   },
   todayWarn: { color: "#DC2626", fontWeight: 800 },
   todayArrow: { color: "#94A3B8", fontSize: 12, fontWeight: 700 },
+  msgWrap: {
+    maxWidth: 1400, margin: "14px auto 0", padding: "0 16px",
+    display: "flex", flexDirection: "column", gap: 6,
+  },
+  msgHead: {
+    display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 10, flexWrap: "wrap",
+    border: "none", background: "transparent", padding: "4px 2px", cursor: "pointer",
+    fontFamily: "inherit", fontSize: 14, fontWeight: 800, color: "#1E293B", textAlign: "left",
+  },
+  msgError: {
+    background: "#FEF2F2", color: "#DC2626", borderRadius: 10, padding: "9px 12px",
+    fontSize: 12, fontWeight: 700,
+  },
+  msgCard: {
+    background: "#FFF", borderRadius: 10, padding: "9px 12px",
+    boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
+  },
+  msgGuest: {
+    display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap",
+    fontSize: 13, fontWeight: 800, color: "#1E293B", paddingBottom: 4,
+  },
+  msgChannel: { padding: "2px 7px", borderRadius: 5, color: "#FFF", fontSize: 10, fontWeight: 700 },
+  msgStage: { fontSize: 12, fontWeight: 600, color: "#64748B" },
+  msgItem: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, minHeight: 38 },
+  msgLabel: {
+    display: "flex", alignItems: "center", gap: 9, flex: 1, minWidth: 0,
+    fontSize: 13, fontWeight: 600, cursor: "pointer", padding: "6px 0",
+  },
+  msgBox: { width: 19, height: 19, margin: 0, flexShrink: 0, accentColor: "#059669", cursor: "pointer" },
+  msgWhen: { fontSize: 11, fontWeight: 700, opacity: 0.65, marginRight: 6 },
+  msgDone: { fontSize: 11, fontWeight: 600, color: "#94A3B8", whiteSpace: "nowrap" },
+  msgCopy: {
+    padding: "6px 10px", border: "1px solid #BFDBFE", borderRadius: 8, background: "#EFF6FF",
+    color: "#1D4ED8", fontSize: 12, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap",
+  },
   monthNav: {
     display: "flex", alignItems: "center", justifyContent: "center", gap: 16,
     padding: "20px 0 8px",
