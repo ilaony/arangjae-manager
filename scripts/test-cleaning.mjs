@@ -25,7 +25,8 @@ assert.match(text({}, { earlyCheckIn: true, earlyCheckInTime: "14:00" }), /14시
 assert.match(text({ lateCheckOut: true, lateCheckOutTime: "13:00", luggageAfter: true, luggageAfterTime: "17:00" }, {}), /13시쯤으로 늦어질[\s\S]*17시쯤 짐 찾으러/);
 assert.ok(!/undefined|NaN/.test(text({}, { guests: 0 })));
 // 당일 입실이 없을 때
-assert.match(run({ daol: [out, { ...inn, checkIn: "2027-01-11" }], clean: kim })[0].text, /퇴실 청소만 있습니다 \(다음 입실 1월 11일 4명\)/);
+assert.match(run({ daol: [out, { ...inn, id: "z", checkIn: "2027-01-20", guests: "9" }, { ...inn, checkIn: "2027-01-11" }], clean: kim })[0].text, /\n오늘 다올 교대는 4명 입실입니다\n/);
+assert.match(run({ daol: [out], clean: kim })[0].text, /인원 미정 입실입니다/);
 // 셀프·완료·청소 없음은 빠지고, 미정은 숙소별로 남는다
 assert.equal(run({ daol: [out], clean: { daol: { cleaner: "셀프" } } }).length, 0);
 assert.equal(run({ daol: [out], clean: { daol: { cleaner: "담당A", status: "done" } } }).length, 0);

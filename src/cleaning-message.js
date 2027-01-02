@@ -28,11 +28,11 @@ function staffNotes(outs, ins) {
 
 const people = (b) => (Number(b.guests) > 0 ? `${Number(b.guests)}명` : "인원 미정");
 
+// 당일 입실이 없으면 다음 입실 인원으로 같은 문장을 쓴다 — 따로 구분하지 않는다(사용자 결정)
 function propLine(prop, date, ins, bookings) {
-  if (ins.length) return `오늘 ${prop.name}는 ${ins.map(people).join(", ")} 입실입니다`;
-  const next = bookings.filter((b) => b.checkIn > date).sort((a, b) => (a.checkIn < b.checkIn ? -1 : 1))[0];
-  const tail = next ? ` (다음 입실 ${Number(next.checkIn.slice(5, 7))}월 ${Number(next.checkIn.slice(8))}일 ${people(next)})` : "";
-  return `오늘 ${prop.name}는 퇴실 청소만 있습니다${tail}`;
+  const next = bookings.filter((b) => b.checkIn > date).sort((a, b) => (a.checkIn < b.checkIn ? -1 : 1)).slice(0, 1);
+  const who = ins.length ? ins : next;
+  return `오늘 ${prop.name}는 ${who.length ? who.map(people).join(", ") : "인원 미정"} 입실입니다`;
 }
 
 // 그날 보낼 청소 카톡을 담당자별로 묶는다. 셀프 청소와 이미 끝난 청소는 뺀다(보낸 기록이 있으면 남긴다).
