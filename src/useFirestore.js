@@ -68,6 +68,18 @@ export function setMessageCheck(docId, key, done) {
   );
 }
 
+// 게스트 메시지에서 찾은 짐보관·얼리체크인 후보. /api/notify가 쓰고, 여기서는 읽기와 '아님' 표시만 한다.
+export function useGuestRequests() {
+  const [requests, setRequests] = useState({});
+  useEffect(() => onSnapshot(collection(db, "guestreq"), (snapshot) => {
+    setRequests(Object.fromEntries(snapshot.docs.map((d) => [d.id, d.data()])));
+  }, console.error), []);
+  return requests;
+}
+export function dismissGuestRequest(docId) {
+  return setDoc(doc(db, "guestreq", docId), { dismissed: true }, { merge: true });
+}
+
 // 숙소별 청소 데이터 실시간 구독 (date를 doc ID로 사용)
 export function useCleaning(propertyId) {
   const [cleaning, setCleaning] = useState([]);

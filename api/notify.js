@@ -158,6 +158,9 @@ function makeIo(key) {
     // 부킹닷컴 게스트 메시지 — 게스트별로 마지막에 정보를 보낸 날짜
     getMsgSeen: (k) => get(`notify-msg/${encodeURIComponent(k)}`),
     putMsgSeen: (k, obj) => put(`notify-msg/${encodeURIComponent(k)}`, { ...obj, at: new Date().toISOString() }),
+    // 게스트 메시지에서 찾은 짐보관·얼리체크인 후보 (앱 체크리스트가 읽는다)
+    getRequest: (k) => get(`guestreq/${k}`),
+    putRequest: (k, obj) => put(`guestreq/${k}`, { ...obj, at: new Date().toISOString() }),
     putInbox: (k, obj) => put(`notify-inbox/${k}`, { ...stripMeta(obj), updatedAt: new Date().toISOString() }),
     async wasCancelled(bookNumber) { return !!(await get(`notify-log/${bookNumber}`)); },
     markCancelled: (bookNumber) => put(`notify-log/${bookNumber}`, { cancelledAt: new Date().toISOString() }),

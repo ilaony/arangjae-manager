@@ -32,6 +32,8 @@ function fakeIo({ bookings = {}, cleaning = {}, ical = {} }) {
     putInbox: async (k, o) => { db.inbox[k] = o; },
     getMsgSeen: async (k) => db.msg[k] || null,
     putMsgSeen: async (k, o) => { db.msg[k] = o; },
+    getRequest: async (k) => (db.req ||= {})[k] || null,
+    putRequest: async (k, o) => { (db.req ||= {})[k] = o; },
     wasCancelled: async (n) => !!db.log[n],
     markCancelled: async (n) => { db.log[n] = true; },
     ical: async (p) => ical[p] || [],
@@ -565,6 +567,34 @@ assert.equal(msgKey("Rie Kumaki"), msgKey("KUMAKI  rie"));
   r = await handle(io, notice);
   assert.equal(r.action, "stop");
   assert.match(r.note, /이름이 다름/);
+}
+
+// ── 게스트 메시지의 짐보관·얼리체크인 후보 ──
+{
+  const io = fakeIo({ bookings: {
+    "arangjae-ara": [], "arangjae-maru": [],
+    daol: [
+      { id: "b1", channel: "booking", guestName: "Kim Minji", checkIn: "2026-11-28", checkOut: "2026-11-30", guests: 2, memo: "" },
+      { id: "a1", channel: "airbnb", guestName: "Brian", checkIn: "2026-12-05", checkOut: "2026-12-10", guests: 4, memo: "" },
+    ],
+  } });
+  assert.equal((await handle(io, B("Kim Minji 님의 메시지//안녕하세요"))).action, "guest");
+  // 오늘 이미 안내한 게스트라도 짐보관 이야기는 알린다
+  let r = await handle(io, B("Kim Minji 님의 메시지//12시 30분쯤 짐 맡겨도 될까요?"));
+  assert.equal(r.action, "guest");
+  assert.match(r.note, /짐보관 \(12시 30분\?\)/);
+  assert.deepEqual(io.db.req.daol__b1, { luggage: true, early: false, time: "12:30" });
+  // 같은 이야기는 다시 알리지 않고, 새 이야기는 합친다
+  assert.equal((await handle(io, B("Kim Minji 님의 메시지//짐 맡길게요"))).action, "skip");
+  assert.equal((await handle(io, B("Kim Minji 님의 메시지//Is early check-in possible?"))).action, "guest");
+  assert.deepEqual(io.db.req.daol__b1, { luggage: true, early: true, time: "12:30" });
+  // 에어비앤비는 날짜와 숙소로 찾는다. 관련 없는 대화는 전처럼 무시한다
+  const T = "12월 5일~10일 • [Gangnam/3BR·2BA] 복층 독채: Brian";
+  r = await handle(io, A(`${T}//Can we drop our luggage at 1pm?`));
+  assert.equal(r.action, "guest");
+  assert.deepEqual(io.db.req.daol__a1, { luggage: true, early: false, time: "13:00" });
+  assert.equal((await handle(io, A(`${T}//Thank you!`))).action, "ignore");
+  assert.equal((await handle(io, A("12월 6일~10일 • [Gangnam/3BR·2BA] 복층 독채: X//luggage"))).action, "skip");
 }
 
 console.log("모든 테스트 통과");

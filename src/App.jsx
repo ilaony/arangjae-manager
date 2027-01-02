@@ -7,17 +7,16 @@ import {
   useMinStay,
   useMessageChecks,
   setMessageCheck,
+  useGuestRequests,
+  dismissGuestRequest,
 } from "./useFirestore";
 import arangjaeLogo from "./assets/arangjae_logo.jpeg";
 import { NATIONALITIES } from "./nationalities.js";
 import { messagesFor, checkDocId } from "./messages.js";
+import { PROPERTIES } from "./properties.js";
+import { cleaningMessagesFor, pendingRequest, requestLabel, timeText, CLEANING_KEY } from "./cleaning-message.js";
 
 // ─── Constants ───
-const PROPERTIES = [
-  { id: "daol", name: "다올 교대", color: "#2563EB" },
-  { id: "arangjae-ara", name: "아랑재 아라", color: "#7C3AED" },
-  { id: "arangjae-maru", name: "아랑재 마루", color: "#059669" },
-];
 
 const CHANNELS = [
   { id: "airbnb", name: "에어비엔비", color: "#FF5A5F" },
@@ -169,6 +168,7 @@ export default function App() {
   const blocks = useBlocks();
   const minStay = useMinStay();
   const messageChecks = useMessageChecks();
+  const guestRequests = useGuestRequests();
 
   const bookingsMap = {
     "daol": daol,
@@ -267,7 +267,10 @@ export default function App() {
       <MessageChecklist
         properties={PROPERTIES}
         bookingsMap={bookingsMap}
+        cleaningMap={cleaningMap}
         messageChecks={messageChecks}
+        guestRequests={guestRequests}
+        onEditBooking={(propertyId, editId) => setModal({ propertyId, editId })}
         date={selectedDate}
         isToday={selectedDate === todayStr}
       />
@@ -644,14 +647,30 @@ function TodaySummary({
 //  MessageChecklist
 // ═══════════════════════════════════════
 // 그날 호스트가 직접 보내야 하는 메시지. 무엇을 언제 보내는지는 messages.js에 있다.
-function MessageChecklist({ properties, bookingsMap, messageChecks, date, isToday }) {
+function MessageChecklist({
+  properties, bookingsMap, cleaningMap, messageChecks, guestRequests, date, isToday, onEditBooking,
+}) {
   const [open, setOpen] = useState(true);
   const [copied, setCopied] = useState("");
   const { checks, status } = messageChecks;
   if (status === "loading") return null;
 
-  const { groups, total, left, overdue } = messagesFor(date, { properties, bookingsMap, checks, isToday });
-  if (!groups.length && status !== "error") return null;
+  const { groups, overdue, ...msg } = messagesFor(date, { properties, bookingsMap, checks, isToday });
+  const cleanings = cleaningMessagesFor(date, { properties, bookingsMap, cleaningMap, checks });
+  const total = msg.total + cleanings.length;
+  const left = msg.left + cleanings.filter((c) => !c.doneAt).length;
+  // 게스트가 짐보관·얼리체크인을 말했는데 예약에 아직 입력하지 않은 것
+  const requests = properties.flatMap((prop) => bookingsMap[prop.id].bookings
+    .filter((b) => b.checkIn === date || b.checkOut === date)
+    .map((b) => ({ prop, b, docId: checkDocId(prop.id, b.id), req: pendingRequest(guestRequests[checkDocId(prop.id, b.id)], b) }))
+    .filter((x) => x.req));
+  if (!groups.length && !cleanings.length && !requests.length && status !== "error") return null;
+
+  const handleShare = (text) => {
+    navigator.share({ text }).catch((e) => {
+      if (e.name !== "AbortError") alert("공유 창을 열지 못했습니다. '문구 복사'를 써 주세요.");
+    });
+  };
 
   const handleCopy = async (id, text) => {
     if (!(await copyToClipboard(text))) {
@@ -678,6 +697,68 @@ function MessageChecklist({ properties, bookingsMap, messageChecks, date, isToda
       {status === "error" && (
         <div style={styles.msgError}>체크 기록을 불러오지 못했습니다. 이미 보낸 메시지인지 확인해 주세요.</div>
       )}
+      {open && requests.map(({ prop, b, docId, req }) => (
+        <div key={`r-${docId}`} style={{ ...styles.msgCard, background: "#FFFBEB", borderLeft: `3px solid ${prop.color}` }}>
+          <div style={styles.msgGuest}>
+            <span style={{ color: prop.color }}>{prop.name}</span>
+            <span>{b.guestName}</span>
+          </div>
+          <div style={styles.msgItem}>
+            <span style={styles.msgNote}>❓ {requestLabel(req)} 이야기가 있었습니다</span>
+            <span style={styles.msgBtns}>
+              <button onClick={() => onEditBooking(prop.id, b.id)} style={styles.msgCopy}>예약에 입력</button>
+              <button onClick={() => dismissGuestRequest(docId).catch(reportSyncError)} style={styles.msgPlain}>아님</button>
+            </span>
+          </div>
+        </div>
+      ))}
+      {open && cleanings.map((c) => (
+        <div key={c.docId} style={{ ...styles.msgCard, borderLeft: `3px solid ${c.parts[0].prop.color}` }}>
+          <div style={styles.msgGuest}>
+            <span>🧹 청소 카톡</span>
+            <span style={{ color: c.cleaner ? "#1E293B" : "#DC2626" }}>{c.cleaner || "담당자 미정"}</span>
+            <span style={styles.msgStage}>{c.parts.map((p) => p.prop.name).join(", ")}</span>
+          </div>
+          <div style={styles.msgPreview}>{c.text}</div>
+          {!c.doneAt && (
+            <div style={styles.msgEditRow}>
+              짐보관·얼리 입력:
+              {c.parts.flatMap((p) => [...p.outs.map((b) => [p, b, "퇴실"]), ...p.ins.map((b) => [p, b, "입실"])]).map(([p, b, kind]) => (
+                <button key={`${kind}-${b.id}`} onClick={() => onEditBooking(p.prop.id, b.id)} style={styles.msgPlain}>
+                  {kind} {b.guestName}
+                </button>
+              ))}
+            </div>
+          )}
+          <div style={styles.msgItem}>
+            <label style={styles.msgLabel}>
+              <input
+                type="checkbox"
+                checked={!!c.doneAt}
+                onChange={() => handleToggle(c.docId, { key: CLEANING_KEY, label: "청소 카톡", doneAt: c.doneAt })}
+                style={styles.msgBox}
+              />
+              <span style={{ color: c.doneAt ? "#94A3B8" : "#334155", textDecoration: c.doneAt ? "line-through" : "none" }}>
+                <span style={styles.msgWhen}>아침</span>보냄
+              </span>
+            </label>
+            {c.doneAt ? (
+              <span style={styles.msgDone}>
+                {new Date(c.doneAt).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false })} 보냄
+              </span>
+            ) : (
+              <span style={styles.msgBtns}>
+                <button onClick={() => handleCopy(c.docId, c.text)} style={styles.msgCopy}>
+                  {copied === c.docId ? "복사됨 ✓" : "문구 복사"}
+                </button>
+                {navigator.share && (
+                  <button onClick={() => handleShare(c.text)} style={styles.msgKakao}>카톡 공유</button>
+                )}
+              </span>
+            )}
+          </div>
+        </div>
+      ))}
       {open && groups.map(({ prop, booking, stage, items }) => {
         const docId = checkDocId(prop.id, booking.id);
         const ch = CHANNEL_MAP[booking.channel];
@@ -1041,6 +1122,10 @@ function BookingModal({ property, bookings, editId, year, month, onClose, onSave
   const [lateCheckOut, setLateCheckOut] = useState(existing ? existing.lateCheckOut : false);
   const [luggageBefore, setLuggageBefore] = useState(existing ? existing.luggageBefore : false);
   const [luggageAfter, setLuggageAfter] = useState(existing ? existing.luggageAfter : false);
+  // 청소 담당자에게 알려 줄 시간(선택)
+  const [times, setTimes] = useState(() => Object.fromEntries(
+    ["earlyCheckIn", "lateCheckOut", "luggageBefore", "luggageAfter"].map((k) => [k, (existing && existing[`${k}Time`]) || ""])
+  ));
   const [selecting, setSelecting] = useState(existing ? null : "checkIn");
   const [calYear, setCalYear] = useState(year);
   const [calMonth, setCalMonth] = useState(month);
@@ -1235,10 +1320,10 @@ function BookingModal({ property, bookings, editId, year, month, onClose, onSave
             <label style={styles.formLabel}>추가 옵션</label>
             <div style={styles.optionsGrid}>
               {[
-                { label: "얼리 체크인", val: earlyCheckIn, set: setEarlyCheckIn },
-                { label: "레이트 체크아웃", val: lateCheckOut, set: setLateCheckOut },
-                { label: "체크인 전 짐보관", val: luggageBefore, set: setLuggageBefore },
-                { label: "체크아웃 후 짐보관", val: luggageAfter, set: setLuggageAfter },
+                { key: "earlyCheckIn", label: "얼리 체크인", val: earlyCheckIn, set: setEarlyCheckIn },
+                { key: "lateCheckOut", label: "레이트 체크아웃", val: lateCheckOut, set: setLateCheckOut },
+                { key: "luggageBefore", label: "체크인 전 짐보관", val: luggageBefore, set: setLuggageBefore },
+                { key: "luggageAfter", label: "체크아웃 후 짐보관", val: luggageAfter, set: setLuggageAfter },
               ].map((opt) => (
                 <label key={opt.label} style={styles.checkboxLabel}>
                   <input
@@ -1248,6 +1333,15 @@ function BookingModal({ property, bookings, editId, year, month, onClose, onSave
                     style={styles.checkbox}
                   />
                   {opt.label}
+                  {opt.val && (
+                    <input
+                      type="time"
+                      aria-label={`${opt.label} 시간`}
+                      value={times[opt.key]}
+                      onChange={(e) => setTimes({ ...times, [opt.key]: e.target.value })}
+                      style={styles.timeInput}
+                    />
+                  )}
                 </label>
               ))}
             </div>
@@ -1267,6 +1361,11 @@ function BookingModal({ property, bookings, editId, year, month, onClose, onSave
                 checkIn, checkOut, channel, guestName, phone,
                 guests, nationality, memo,
                 earlyCheckIn, lateCheckOut, luggageBefore, luggageAfter,
+                // 체크를 푼 항목의 시간은 남기지 않는다
+                earlyCheckInTime: earlyCheckIn ? times.earlyCheckIn : "",
+                lateCheckOutTime: lateCheckOut ? times.lateCheckOut : "",
+                luggageBeforeTime: luggageBefore ? times.luggageBefore : "",
+                luggageAfterTime: luggageAfter ? times.luggageAfter : "",
               })
             }
             style={{
@@ -1349,10 +1448,10 @@ function DetailModal({ property, booking, onClose, onEdit, onDelete }) {
             <span style={styles.detailLabel}>옵션</span>
             <span style={styles.detailValue}>
               {[
-                booking.earlyCheckIn && "얼리체크인",
-                booking.lateCheckOut && "레이트체크아웃",
-                booking.luggageBefore && "체크인전 짐보관",
-                booking.luggageAfter && "체크아웃후 짐보관",
+                booking.earlyCheckIn && `얼리체크인 ${timeText(booking.earlyCheckInTime)}`.trim(),
+                booking.lateCheckOut && `레이트체크아웃 ${timeText(booking.lateCheckOutTime)}`.trim(),
+                booking.luggageBefore && `체크인전 짐보관 ${timeText(booking.luggageBeforeTime)}`.trim(),
+                booking.luggageAfter && `체크아웃후 짐보관 ${timeText(booking.luggageAfterTime)}`.trim(),
               ].filter(Boolean).join(", ") || "없음"}
             </span>
           </div>
@@ -1634,6 +1733,25 @@ const styles = {
     fontSize: 13, fontWeight: 600, cursor: "pointer", padding: "6px 0",
   },
   msgBox: { width: 19, height: 19, margin: 0, flexShrink: 0, accentColor: "#059669", cursor: "pointer" },
+  msgBtns: { display: "flex", gap: 6, flexShrink: 0 },
+  msgNote: { fontSize: 13, fontWeight: 600, color: "#92400E", flex: 1, minWidth: 0 },
+  msgPreview: {
+    whiteSpace: "pre-line", fontSize: 12, lineHeight: 1.55, color: "#475569",
+    background: "#F8FAFC", borderRadius: 8, padding: "8px 10px",
+  },
+  msgEditRow: {
+    display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap",
+    fontSize: 11, fontWeight: 600, color: "#64748B", paddingTop: 7,
+  },
+  msgPlain: {
+    padding: "5px 9px", border: "1px solid #E2E8F0", borderRadius: 8, background: "#FFF",
+    color: "#475569", fontSize: 11, fontWeight: 700, cursor: "pointer", fontFamily: "inherit",
+  },
+  msgKakao: {
+    padding: "6px 10px", border: "1px solid #FDE047", borderRadius: 8, background: "#FEE500",
+    color: "#3C1E1E", fontSize: 12, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap",
+  },
+  timeInput: { padding: "3px 6px", border: "1px solid #CBD5E1", borderRadius: 6, fontSize: 13, fontFamily: "inherit" },
   msgWhen: { fontSize: 11, fontWeight: 700, opacity: 0.65, marginRight: 6 },
   msgDone: { fontSize: 11, fontWeight: 600, color: "#94A3B8", whiteSpace: "nowrap" },
   msgCopy: {
@@ -1768,7 +1886,7 @@ const styles = {
     boxSizing: "border-box", outline: "none",
   },
   optionsGrid: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px 16px" },
-  checkboxLabel: {
+  checkboxLabel: { flexWrap: "wrap",
     display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "#334155",
     cursor: "pointer", padding: "6px 10px", background: "#F8FAFC", borderRadius: 8,
   },

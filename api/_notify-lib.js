@@ -2,6 +2,8 @@
 // 입출력(Firestore·iCal·텔레그램)은 io 객체로 주입한다 — 로컬 테스트에서 가짜로 바꿔 끼운다.
 
 import { NATIONALITIES } from "../src/nationalities.js";
+import { checkDocId } from "../src/messages.js";
+import { detectRequest, requestLabel } from "../src/cleaning-message.js";
 
 export const PROPS = ["arangjae-ara", "arangjae-maru", "daol"];
 // 에어비앤비 리스팅 번호 → 앱 컬렉션 (메일 본문의 "리스팅 번호 #…")
@@ -60,7 +62,7 @@ export function parseBooking({ title, text }) {
   }
   // "SUMIRE ONODERA 님의 메시지" // "おはようございます。" — 게스트 메시지. 이름만 온다.
   const msg = title.match(/^(.+?)\s*님의 메시지$/);
-  if (msg) return { kind: "booking-message", guestName: msg[1].trim() };
+  if (msg) return { kind: "booking-message", guestName: msg[1].trim(), request: detectRequest(text) };
   return { kind: "ignore" };
 }
 
@@ -156,6 +158,12 @@ export function parseAirbnb({ title, text }) {
   if (/취소/.test(title)) {
     const code = (`${title} ${text}`.match(/\b(HM[A-Z0-9]{8})\b/) || [])[1];
     return { kind: "airbnb-cancel", bookNumber: code || null, raw: `${title}//${text}` };
+  }
+  // 그 밖의 대화: 짐보관·얼리체크인 이야기만 골라낸다. 제목의 날짜와 숙소로 예약을 찾는다.
+  const request = head && detectRequest(text);
+  if (request) {
+    const r = parseRange(head[1]), prop = propFromName(head[2]);
+    if (r && prop) return { kind: "airbnb-message", prop, from: `${pad(r.m1)}-${pad(r.d1)}`, to: `${pad(r.m2)}-${pad(r.d2)}`, request };
   }
   return { kind: "ignore" };
 }
@@ -302,10 +310,31 @@ function describeStay(prop, b, today) {
   return parts.join(" · ");
 }
 
+// 후보를 예약에 달아 둔다. 새로 알게 된 것이 있을 때만 안내 문장을 돌려준다.
+async function rememberRequest(io, prop, b, req) {
+  const id = checkDocId(prop, b._name ? b._name.split("/").pop() : b.id);
+  const old = (await io.getRequest(id)) || {};
+  const next = { luggage: !!(old.luggage || req.luggage), early: !!(old.early || req.early), time: req.time || old.time || "" };
+  const news = (next.luggage && !old.luggage) || (next.early && !old.early) || next.time !== (old.time || "");
+  if (!news) return "";
+  await io.putRequest(id, next);
+  return `❓ ${requestLabel(next)} 이야기가 있습니다. 확정되면 앱 예약에 입력해 주세요 — 청소 카톡에 함께 들어갑니다`;
+}
+
+async function handleAirbnbMessage(io, p) {
+  const today = io.today();
+  const hit = (await io.listBookings(p.prop)).filter((b) => b.channel === "airbnb" && b.checkOut >= today &&
+    b.checkIn.slice(5) === p.from && b.checkOut.slice(5) === p.to);
+  const ask = hit.length === 1 && (await rememberRequest(io, p.prop, hit[0], p.request));
+  if (!ask) return { ok: true, action: "skip", note: "짐보관·얼리 후보: 예약을 못 찾았거나 이미 기억함" };
+  return { ok: true, action: "guest", note: `${hit[0].guestName} → ${describeStay(p.prop, hit[0], today)}\n${ask}` };
+}
+
 async function handleBookingMessage(io, p) {
   const today = io.today();
   const key = msgKey(p.guestName);
-  if (key && (await io.getMsgSeen(key))?.date === today) {
+  // 짐보관·얼리 이야기가 있으면 오늘 이미 안내한 게스트라도 예약을 찾아 본다
+  if (key && !p.request && (await io.getMsgSeen(key))?.date === today) {
     return { ok: true, action: "skip", note: `${p.guestName} 게스트 정보는 오늘 이미 보냄` };
   }
   // 숙박 중 → 가까운 예정 → 최근 퇴실(30일 이내) 순
@@ -335,6 +364,12 @@ async function handleBookingMessage(io, p) {
       note += `\n이름 미확인 예약(동기화 전): ` + unnamed.slice(0, 3).map(({ prop, b }) => describeStay(prop, b, today)).join(" / ") +
         (unnamed.length > 3 ? ` 외 ${unnamed.length - 3}건` : "");
     }
+  }
+  const active = hits.filter(({ b }) => b.checkOut >= today);
+  const ask = p.request && active.length === 1 ? await rememberRequest(io, active[0].prop, active[0].b, p.request) : "";
+  if (ask) note += `\n${ask}`;
+  else if (p.request && key && (await io.getMsgSeen(key))?.date === today) {
+    return { ok: true, action: "skip", note: `${p.guestName} 게스트 정보는 오늘 이미 보냄` };
   }
   if (key) await io.putMsgSeen(key, { name: p.guestName, date: today });
   return { ok: true, action: "guest", note };
@@ -686,6 +721,7 @@ async function handleOne(io, input) {
     case "booking-message": return { parsed: p, ...(await handleBookingMessage(io, p)) };
     case "airbnb-notice":
     case "airbnb-reply": return { parsed: p, ...(await handleAirbnbPiece(io, p)) };
+    case "airbnb-message": return { parsed: p, ...(await handleAirbnbMessage(io, p)) };
     case "airbnb-cancel": return { parsed: p, ...(await handleAirbnbCancel(io, p)) };
     case "airbnb-change-request": return { parsed: p, ...(await handleChangeRequest(io, p)) };
     case "airbnb-change-done": return { parsed: p, ...(await handleChangeDone(io, p)) };
